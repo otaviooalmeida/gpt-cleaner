@@ -220,7 +220,7 @@
     scan.abort()
     if (from.disabled) {
       action.disabled = true
-      status.textContent = "Stopping after the current request…"
+      status.textContent = "Stopping after the current batch…"
     }
   }
   from.oninput = through.oninput = () => render()

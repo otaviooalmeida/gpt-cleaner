@@ -14,14 +14,16 @@ A Chrome extension that previews ChatGPT Library images by timestamp and moves c
 
 ## Deletion and throughput
 
-Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. The extension sends one soft-delete request at a time and counts only explicit successes. **Stop** prevents further requests and lets a pending deletion finish. If the outcome is uncertain, refresh the Library before trying again.
+Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. GPT Cleaner sends [batches of up to 25 images](https://gist.github.com/ElektroStudios/26c7997f9583a07a45845c74861ec3c2) one at a time. **Stop** lets the current batch finish and prevents the next one from starting.
+
+ChatGPT can [report individual failures even on HTTP 200](https://community.openai.com/t/unable-to-delete-a-specific-file-from-space-delete-batch-returns-409/1411257). GPT Cleaner counts only images confirmed by Library ID. If a batch is incomplete or ambiguous, it stops without replaying the batch. Refresh the Library before trying again.
 
 The panel reports average pages or confirmed images per second. These are local pacing settings for one open panel. ChatGPT's actual Library limits are unpublished and may vary.
 
 | Operation | Starting interval | Fastest interval |
 | --- | ---: | ---: |
 | List Library pages | 150 ms | 100 ms |
-| Move images to Trash | 1,200 ms | 250 ms |
+| Move one batch to Trash | 1,200 ms | 250 ms |
 
 Intervals are measured between request starts. Every four successes, the interval shrinks by 20% down to the current minimum. A 429 raises that minimum, slows the queue and displays the number of recent attempts. The extension honors `Retry-After` and waits at least 5 then 10 seconds for up to two retries. A wait over 60 seconds stops the run. Other errors stop immediately without automatic replay.
 

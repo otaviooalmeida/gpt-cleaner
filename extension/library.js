@@ -1,13 +1,16 @@
 // These are client pacing bounds, not published ChatGPT quotas.
 function libraryClient(report = () => {}) {
+  const batchSize = 25
   const reads = { gap: 150, floor: 100, next: 0, streak: 0, starts: [] }
   const writes = { gap: 1200, floor: 250, next: 0, streak: 0, starts: [] }
   let cooldown = 0
   let owner
 
-  async function request(path, signal, token, method = "GET") {
-    const deleting = method === "DELETE"
+  async function request(path, signal, token, files) {
+    const deleting = files !== undefined
     const pace = deleting ? writes : reads
+    const headers = token ? { Authorization: "Bearer " + token } : {}
+    if (deleting) headers["Content-Type"] = "application/json"
     for (let attempt = 0; ; attempt++) {
       const delay = Math.max(cooldown, token ? pace.next : 0) - Date.now()
       if (delay > 0) {
@@ -22,11 +25,11 @@ function libraryClient(report = () => {}) {
         pace.starts.push(now)
       }
 
-      // Stop cancels reads and pending work. Let an already sent DELETE settle.
+      // Stop cancels reads and pending work. Let an in-flight batch settle.
       const timeout = AbortSignal.timeout(30000)
       const response = await fetch(new URL(path, "https://chatgpt.com"), {
-        method, mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
-        headers: token ? { Authorization: "Bearer " + token } : {},
+        method: deleting ? "POST" : "GET", headers, body: deleting ? JSON.stringify({ files }) : undefined,
+        mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
         signal: deleting ? timeout : AbortSignal.any([signal, timeout])
       })
       if (response.status === 429) {
@@ -47,8 +50,7 @@ function libraryClient(report = () => {}) {
       if (response.status === 401 || response.status === 403) throw Error("Check your ChatGPT sign-in and access.")
       if (!response.ok) throw Error(`ChatGPT returned HTTP ${response.status}.`)
       const result = await response.json().catch(() => { throw Error("Unexpected response from ChatGPT.") })
-      if (deleting && result?.success !== true) throw Error("ChatGPT did not confirm removal.")
-      if (token && ++pace.streak === 4) {
+      if (token && (!deleting || result?.success === true) && ++pace.streak === 4) {
         pace.gap = Math.max(pace.floor, Math.ceil(pace.gap * 0.8))
         pace.streak = 0
       }
@@ -111,11 +113,27 @@ function libraryClient(report = () => {}) {
     if (!images.length || images.some(image => !image.canTrash)) throw Error("Invalid file selection.")
     const { accessToken, key } = await session(signal)
     if (!key || key !== owner) throw Error("Account changed. Refresh the Library first.")
-    for (const image of images) {
-      const query = new URLSearchParams({ file_id: image.fileId, file_name: image.name, soft_delete: "true" })
-      if (image.parentId) query.set("parent_directory_id", image.parentId)
-      await request(`/backend-api/files/library/files/${image.id}?${query}`, signal, accessToken, "DELETE")
-      yield image
+    for (let i = 0; i < images.length; i += batchSize) {
+      const batch = images.slice(i, i + batchSize)
+      const files = batch.map(image => ({
+        library_file_id: image.id, file_id: image.fileId,
+        parent_directory_id: image.parentId ?? null, file_name: image.name
+      }))
+      const result = await request("/backend-api/files/library/files/delete-batch", signal, accessToken, files)
+      // HTTP 200 can include per-file failures. Keep confirmed progress before stopping.
+      const rows = Array.isArray(result?.files) ? result.files : []
+      let confirmed = 0
+      for (const image of batch) {
+        const matches = rows.filter(row => row?.library_file_id === image.id)
+        if (matches.length !== 1 || matches[0].success !== true) continue
+        const code = matches[0].status_code
+        if (code != null && !(code >= 200 && code < 300)) continue
+        confirmed++
+        yield image
+      }
+      if (result?.success !== true || confirmed !== batch.length || rows.length !== batch.length) {
+        throw Error("ChatGPT did not confirm the full batch.")
+      }
     }
   }
 

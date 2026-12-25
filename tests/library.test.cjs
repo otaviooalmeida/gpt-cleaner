@@ -17,13 +17,16 @@ function fixture(...responses) {
       return Response.json({ accessToken: "test", user: { id: state.account } })
     }
     assert.equal(options.headers.Authorization, "Bearer test")
-    if (options.method === "DELETE") {
-      assert.equal(url.searchParams.get("soft_delete"), "true")
-      deletes.push({ url, now })
+    let batch
+    if (options.method === "POST") {
+      assert.equal(url.pathname + url.search, "/backend-api/files/library/files/delete-batch")
+      assert.equal(options.headers["Content-Type"], "application/json")
+      batch = JSON.parse(options.body).files
+      deletes.push({ batch, now })
     } else assert.equal(options.method, "GET")
     const next = responses.shift()
     if (typeof next === "function") {
-      const response = next(now)
+      const response = next(now, batch)
       now += 100 // Simulated round-trip latency.
       return response
     }
@@ -31,7 +34,7 @@ function fixture(...responses) {
     return next instanceof Response ? next : Response.json(next)
   }
   const { libraryClient, fileTime, inRange } = runInNewContext(source + "\n;({ libraryClient, fileTime, inRange })", {
-    fetch, URL, URLSearchParams, AbortSignal, clearTimeout,
+    fetch, URL, AbortSignal, clearTimeout,
     Date: class extends Date { static now() { return now } },
     setTimeout(fn, delay) { now += delay; queueMicrotask(fn) }
   })
@@ -84,17 +87,48 @@ function limited(retry = "") {
   return new Response(null, { status: 429, headers: { "Retry-After": retry } })
 }
 const files = { items: [image, { ...image, id: "b", file_id: "file-b", name: "a&b #1.png", parent_directory_id: "dir" }], cursor: null }
-const success = { success: true }
+
+function listing(length) {
+  const items = Array.from({ length }, (_, n) => ({ ...image, id: "id-" + n, file_id: "file-" + n }))
+  return { items, cursor: null }
+}
+
+function success(now, batch) {
+  const files = batch.map(({ library_file_id }) => ({ library_file_id, success: true, status_code: 200 }))
+  return Response.json({ success: true, files: files.reverse() })
+}
 
 test("trashes only approved IDs, preserving distinct file and directory metadata", async () => {
   const f = fixture(files, success)
   const [, target] = (await f.pages.next()).value
   assert.deepEqual(await Array.fromAsync(f.trash([target])), [target])
-  const { url } = f.deletes[0]
-  assert.equal(url.pathname, "/backend-api/files/library/files/b")
-  assert.equal(url.searchParams.get("file_id"), "file-b")
-  assert.equal(url.searchParams.get("file_name"), "a&b #1.png")
-  assert.equal(url.searchParams.get("parent_directory_id"), "dir")
+  assert.deepEqual(f.deletes[0].batch, [
+    { library_file_id: "b", file_id: "file-b", file_name: "a&b #1.png", parent_directory_id: "dir" }
+  ])
+  assert.equal(f.deletes.length, 1)
+})
+
+test("sends 25 at a time and matches out-of-order confirmations by Library ID", async () => {
+  const f = fixture(listing(51), success, success, success)
+  const targets = (await f.pages.next()).value
+  const confirmed = await Array.fromAsync(f.trash(targets))
+  assert.deepEqual(f.deletes.map(d => d.batch.length), [25, 25, 1])
+  assert.equal(f.deletes[0].batch[0].parent_directory_id, null)
+  assert.deepEqual(confirmed.map(r => r.id), Array.from(targets, r => r.id))
+})
+
+test("keeps confirmed images and stops before the next batch on partial failure", async () => {
+  const f = fixture(listing(26), { success: false, files: [
+    { library_file_id: "id-0", success: false, status_code: 409 },
+    { library_file_id: "id-1", success: true },
+    { library_file_id: "id-2", success: true, status_code: 409 },
+    { library_file_id: "id-3", success: true },
+    { library_file_id: "id-3", success: true },
+    { library_file_id: "id-25", success: true }
+  ] })
+  const run = f.trash((await f.pages.next()).value)
+  assert.equal((await run.next()).value.id, "id-1")
+  await assert.rejects(run.next(), /full batch/)
   assert.equal(f.deletes.length, 1)
 })
 
@@ -113,9 +147,10 @@ test("refuses changed accounts, missing IDs, non-owned images and malformed path
 
 test("honors Retry-After seconds and HTTP dates, then resumes at a lower rate", async () => {
   for (const retry of ["12", new Date(12000).toUTCString()]) {
-    const f = fixture(files, limited(retry), success, success)
+    const f = fixture(listing(26), limited(retry), success, success)
     const targets = (await f.pages.next()).value
-    assert.equal((await Array.fromAsync(f.trash(targets))).length, 2)
+    assert.equal((await Array.fromAsync(f.trash(targets))).length, 26)
+    assert.deepEqual(f.deletes[0].batch, f.deletes[1].batch)
     assert.deepEqual(f.waits, [12000])
     assert.deepEqual(f.deletes.map(d => d.now), [0, 12000, 14400])
   }
@@ -124,7 +159,7 @@ test("honors Retry-After seconds and HTTP dates, then resumes at a lower rate", 
 test("limits retries, handles long cooldowns and stops on ambiguous writes", async () => {
   for (const [responses, expected] of [
     [[limited(), limited(), limited()], 3], [[limited("120")], 1],
-    [[{ success: false }], 1], [[{}], 1], [[new Response("invalid")], 1],
+    [[{ success: true }], 1], [[{ success: false }], 1], [[{}], 1], [[new Response("invalid")], 1],
     [[new Response(null, { status: 503 })], 1], [[Error("timeout")], 1]
   ]) {
     const f = fixture(files, ...responses)
@@ -134,17 +169,20 @@ test("limits retries, handles long cooldowns and stops on ambiguous writes", asy
 })
 
 test("Stop prevents further writes and preserves confirmed progress", async () => {
-  const f = fixture(files, success, success)
-  const batch = f.trash((await f.pages.next()).value)
-  assert.equal((await batch.next()).value.id, "a")
-  f.controller.abort()
-  await assert.rejects(batch.next(), { name: "AbortError" })
+  const f = fixture(listing(26), (now, batch) => {
+    f.controller.abort()
+    return success(now, batch)
+  })
+  const confirmed = []
+  await assert.rejects(async () => {
+    for await (const row of f.trash((await f.pages.next()).value)) confirmed.push(row)
+  }, { name: "AbortError" })
+  assert.equal(confirmed.length, 25)
   assert.equal(f.deletes.length, 1)
 })
 
 test("ramps up without exceeding the configured start rate", async () => {
-  const items = Array.from({ length: 100 }, (_, n) => ({ ...image, id: "id-" + n, file_id: "file-" + n }))
-  const f = fixture({ items, cursor: null }, ...items.map(() => success))
+  const f = fixture(listing(2500), ...Array(100).fill(success))
   await Array.fromAsync(f.trash((await f.pages.next()).value))
   const gaps = f.deletes.slice(1).map((d, i) => d.now - f.deletes[i].now)
   assert.equal(gaps[0], 1200)
@@ -154,17 +192,16 @@ test("ramps up without exceeding the configured start rate", async () => {
 })
 
 test("adapts to a simulated 30-per-minute rolling window after one rejection", async () => {
-  const items = Array.from({ length: 100 }, (_, n) => ({ ...image, id: "id-" + n, file_id: "file-" + n }))
   let recent = []
-  function serve(now) {
+  function serve(now, batch) {
     recent = recent.filter(time => time > now - 60000)
     if (recent.length === 30) return limited(String(Math.ceil((recent[0] + 60000 - now) / 1000)))
     recent.push(now)
-    return Response.json(success)
+    return success(now, batch)
   }
-  const f = fixture({ items, cursor: null }, ...Array(110).fill(serve))
+  const f = fixture(listing(2500), ...Array(110).fill(serve))
   const confirmed = await Array.fromAsync(f.trash((await f.pages.next()).value))
-  assert.equal(confirmed.length, 100)
+  assert.equal(confirmed.length, 2500)
   assert.equal(f.waits.length, 1)
   assert.ok(f.deletes.at(-1).now < 210000)
 })
