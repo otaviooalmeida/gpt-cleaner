@@ -16,10 +16,10 @@ function fixture(...responses) {
     const next = responses.shift()
     return next instanceof Response ? next : Response.json(next)
   }
-  const { libraryPages, fileTime } = runInNewContext(source + "\n;({ libraryPages, fileTime })", {
+  const { libraryPages, fileTime, inRange } = runInNewContext(source + "\n;({ libraryPages, fileTime, inRange })", {
     fetch, URL, AbortSignal, setTimeout
   })
-  return { requests, pages: libraryPages(new AbortController().signal), fileTime }
+  return { requests, pages: libraryPages(new AbortController().signal), fileTime, inRange }
 }
 
 const image = { kind: "file", id: "a", name: "same.png", mime_type: "image/png", file_upload_time: 1700000000 }
@@ -48,4 +48,15 @@ test("never treats a broken cursor or rate limit as completion", async () => {
   await assert.rejects(Array.fromAsync(fixture(repeated, repeated).pages), /repeated/)
   await assert.rejects(Array.fromAsync(fixture({ items: [] }).pages), /cursor/)
   await assert.rejects(Array.fromAsync(fixture(new Response(null, { status: 429 })).pages), /Rate limited/)
+})
+
+test("includes both bounds to the second and excludes undated images from filtered results", () => {
+  const { inRange } = fixture()
+  const t = Date.parse("2025-05-01T15:00:00Z")
+  assert.equal(inRange(t, t, t), true)
+  assert.equal(inRange(t + 999, t, t), true)
+  assert.equal(inRange(t - 1, t, Infinity), false)
+  assert.equal(inRange(t + 1000, -Infinity, t), false)
+  assert.equal(inRange(null, t, Infinity), false)
+  assert.equal(inRange(null, -Infinity, Infinity), true)
 })

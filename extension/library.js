@@ -18,6 +18,7 @@ async function* libraryPages(signal) {
   const cursors = new Set()
   let cursor = null
   do {
+    signal.throwIfAborted()
     const path = "/backend-api/files/library/nodes"
     const page = await get(cursor ? path + "?cursor=" + encodeURIComponent(cursor) : path,
       { Authorization: "Bearer " + accessToken })
@@ -31,7 +32,7 @@ async function* libraryPages(signal) {
     const images = []
     for (const item of page.items) {
       if (item?.kind === "directory") continue
-      if (item?.kind !== "file" || !item.id || typeof item.name !== "string") {
+      if (item?.kind !== "file" || typeof item.id !== "string" || !item.id || typeof item.name !== "string") {
         throw Error("Unrecognized Library item.")
       }
       if (seen.has(item.id)) continue
@@ -63,4 +64,10 @@ function fileTime(value) {
   if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:?\d\d)$/i.test(value)) return null
   const ms = Date.parse(value)
   return Number.isFinite(ms) ? ms : null
+}
+
+function inRange(time, start, end) {
+  if (time == null) return start === -Infinity && end === Infinity
+  // The Through field has second precision. Include the whole selected second.
+  return time >= start && time < end + 1000
 }
