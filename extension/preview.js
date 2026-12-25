@@ -14,7 +14,6 @@
       header, footer { padding: 14px 16px; }
       header { font-size: 17px; font-weight: 650; }
       small { display: block; font-size: 12px; opacity: .75; }
-      header small { color: light-dark(#076654, #70dfc6); }
       button, input { font: inherit; color: inherit; border-radius: 8px; padding: 6px 9px;
         border: 1px solid #8886; background: transparent; }
       button { cursor: pointer; }
@@ -29,17 +28,21 @@
       article { padding: 10px 16px; overflow-wrap: anywhere; }
       article + article { border-top: 1px solid #8883; }
       img { object-fit: contain; border-radius: 6px; background: #8881; flex: none; }
-      output { flex: 1; }
+      output { flex: 1; min-width: 0; overflow-wrap: anywhere; }
       footer button { background: #087866; color: white; border: 0; padding: 8px 14px; }
       footer button:hover { background: #065e50; }
+      #trash { background: #b42318; color: white; margin: 0 16px 14px; padding: 9px; font-weight: 600; border: 0; }
+      #trash:hover { background: #941d14; }
+      button:disabled { opacity: .55; cursor: default; }
     </style>
     <section aria-label="GPT Cleaner">
-      <header>Library images <small>Read only</small><button aria-label="Close">×</button></header>
+      <header>Library images <button aria-label="Close">×</button></header>
       <label>From <input type="datetime-local" step="1"></label>
       <label>Through <input type="datetime-local" step="1"></label>
       <nav><small></small><button>Clear dates</button></nav>
       <div id="list"></div>
       <footer><output aria-live="polite"></output><button>Stop</button></footer>
+      <button id="trash" hidden></button>
     </section>`
   document.body.append(host)
 
@@ -47,9 +50,22 @@
   const list = panel.querySelector("#list")
   const status = panel.querySelector("output")
   const action = panel.querySelector("footer button")
+  const trash = panel.querySelector("#trash")
+  const clear = panel.querySelector("nav button")
   panel.querySelector("nav small").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone + " · inclusive"
-  const images = []
-  let scan, progress
+  let images = []
+  let scan, progress, complete, targets = []
+  let started, throttles
+  const api = libraryClient((wait, requests) => {
+    throttles = requests ? `HTTP 429 after ${requests} recent attempt${requests === 1 ? "" : "s"}` : "Session rate limited"
+    status.textContent = `${throttles} · waiting ${Math.ceil(wait / 1000)}s`
+  })
+
+  function rate(count, label) {
+    const seconds = (performance.now() - started) / 1000
+    const speed = seconds >= 1 ? ` · ${(count / seconds).toFixed(1)} ${label}/s` : ""
+    return speed + (throttles ? ` · ${throttles}` : "")
+  }
 
   function close() {
     scan?.abort()
@@ -66,6 +82,7 @@
     const detail = document.createElement("small")
     detail.textContent = image.time == null ? "Timestamp unavailable"
       : image.source + " · " + new Date(image.time).toLocaleString()
+    if (!image.canTrash) detail.textContent += " · Preview only"
     name.append(detail)
     item.append(name)
     if (image.thumbnail && URL.canParse(image.thumbnail, location.origin)) {
@@ -93,6 +110,8 @@
   }
 
   function render(reset = true) {
+    targets = []
+    trash.hidden = true
     if (reset) {
       list.replaceChildren()
       list.scrollTop = 0
@@ -105,6 +124,11 @@
       return
     }
     const visible = images.filter(({ time }) => inRange(time, start, end))
+    if (complete && !scan) {
+      targets = visible.filter(image => image.canTrash)
+      trash.hidden = !targets.length
+      trash.textContent = `Move ${targets.length} matching image${targets.length === 1 ? "" : "s"} to Trash…`
+    }
     const missing = images.filter(image => image.time == null).length
     status.textContent = `${visible.length} of ${images.length} images`
     const note = document.createElement("small")
@@ -117,6 +141,10 @@
   }
 
   async function load() {
+    complete = false
+    started = performance.now()
+    throttles = ""
+    let pages = 0
     scan = new AbortController()
     const { signal } = scan
     action.textContent = "Stop"
@@ -124,14 +152,16 @@
     progress = "Loading Library…"
     render()
     try {
-      for await (const page of libraryPages(signal)) {
+      for await (const page of api.pages(signal)) {
         signal.throwIfAborted()
         images.push(...page)
+        progress = `Loading · ${++pages} pages` + rate(pages, "pages")
         render(false)
       }
-      progress = "Library loaded"
+      complete = true
+      progress = "Library loaded" + rate(pages, "pages")
     } catch (error) {
-      progress = "Partial preview · " + (signal.aborted ? "Stopped" : error.message)
+      progress = "Partial preview · " + (signal.aborted ? "Stopped" : error.message) + rate(pages, "pages")
     } finally {
       scan = null
       action.textContent = "Refresh"
@@ -142,9 +172,59 @@
     }
   }
 
-  action.onclick = () => scan ? scan.abort() : load()
+  trash.onclick = async event => {
+    if (!event.isTrusted || scan || !complete || !targets.length) return
+    const batch = targets.slice()
+    const start = from.value ? Date.parse(from.value) : -Infinity
+    const end = through.value ? Date.parse(through.value) : Infinity
+    if (!from.validity.valid || !through.validity.valid || batch.some(image => !inRange(image.time, start, end))) return render()
+    const scope = from.value || through.value
+      ? `Local date range: ${from.value || "no lower bound"} through ${through.value || "no upper bound"}`
+      : "No date filter. This includes all eligible images, even undated ones."
+    if (!confirm(`Move ${batch.length} Library image${batch.length === 1 ? "" : "s"} to Trash?\n\n${scope}\nThis includes matches beyond the displayed rows. ChatGPT permanently deletes trashed files after 30 days.`)) return
+
+    scan = new AbortController()
+    const { signal } = scan
+    started = performance.now()
+    throttles = ""
+    from.disabled = through.disabled = clear.disabled = more.disabled = true
+    trash.hidden = true
+    action.textContent = "Stop"
+    status.textContent = `Moving 0 of ${batch.length} to Trash…`
+    const removed = new Set()
+    try {
+      for await (const image of api.trash(batch, signal)) {
+        removed.add(image.id)
+        status.textContent = `Moved ${removed.size} of ${batch.length}` + rate(removed.size, "images")
+      }
+      progress = `Moved ${removed.size} to Trash` + rate(removed.size, "images")
+    } catch (error) {
+      const stopped = error === signal.reason
+      complete = stopped
+      progress = `${removed.size} of ${batch.length} confirmed. ` +
+        (stopped ? "Stopped." : `${error.message} Refresh to verify.`) + rate(removed.size, "images")
+    } finally {
+      scan = null
+      from.disabled = through.disabled = clear.disabled = more.disabled = false
+      action.textContent = "Refresh"
+      action.disabled = false
+      if (host.isConnected) {
+        images = images.filter(image => !removed.has(image.id))
+        render()
+      }
+    }
+  }
+
+  action.onclick = () => {
+    if (!scan) return load()
+    scan.abort()
+    if (from.disabled) {
+      action.disabled = true
+      status.textContent = "Stopping after the current request…"
+    }
+  }
   from.oninput = through.oninput = () => render()
-  panel.querySelector("nav button").onclick = () => {
+  clear.onclick = () => {
     from.value = through.value = ""
     render()
   }

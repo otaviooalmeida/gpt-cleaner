@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "GPT Cleaner",
-  "version": "0.3.0",
-  "description": "Browse ChatGPT Library images by timestamp. Read-only preview.",
+  "version": "0.4.0",
+  "description": "Filter ChatGPT Library images by timestamp and move confirmed matches to Trash.",
   "permissions": ["activeTab", "scripting"],
   "action": { "default_title": "Preview ChatGPT Library images" },
   "background": { "service_worker": "worker.js" }
