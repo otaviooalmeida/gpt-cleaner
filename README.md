@@ -6,7 +6,8 @@ A Chrome extension that previews ChatGPT Library images by timestamp and moves c
 
 1. Open `chrome://extensions`, enable **Developer mode** and choose **Load unpacked**. Select the `extension/` directory. If GPT Cleaner is already installed, reload the extension and refresh the ChatGPT tab.
 2. Sign in, open [ChatGPT Space](https://chatgpt.com/space?tab=all&storage_cleanup=true&category=images) and click GPT Cleaner in Chrome's Extensions menu.
-3. Enter **From**, **Through**, or both in your local timezone. Both endpoints include the entire selected second. **Clear dates** shows all retrieved images.
+3. Choose an age under **Delete from** to preview images that old or older. For example, **3 months ago and older** includes images through the same local time three calendar months ago. Shorter months use their last day if needed. **Refresh** recalculates the cutoff.
+   Expand **Or select an exact date range** to inspect the cutoff or edit **From**, **Through**, or both in your local timezone. Both endpoints include the entire selected second. **All dates** and **Clear dates** show all retrieved images.
 4. **Stop** keeps partial results. **Refresh** starts a fresh scan. Results are sorted newest first after loading. **Show more** displays another 40 matches without fetching another Library page.
 5. Once loading completes, review the range and count, then choose **Move to Trash** and confirm. This covers all eligible matches, including rows beyond the displayed 40. **With both dates empty, this includes the entire retrieved set of eligible images.** ChatGPT's confirmation screen says files in Trash are permanently deleted after 30 days. GPT Cleaner never empties Trash.
 

@@ -176,6 +176,20 @@ function fileTime(value) {
   return Number.isFinite(ms) ? ms : null
 }
 
+function ageCutoff(age, now = Date.now()) {
+  const date = new Date(now)
+  const count = parseInt(age, 10)
+  if (age.endsWith("w")) date.setDate(date.getDate() - count * 7)
+  else {
+    // Clamp to the last day of shorter months.
+    const day = date.getDate()
+    date.setMonth(date.getMonth() - count + 1, 0)
+    date.setDate(Math.min(day, date.getDate()))
+  }
+  // datetime-local expects local wall time without a timezone suffix.
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+}
+
 function inRange(time, start, end) {
   if (time == null) return start === -Infinity && end === Infinity
   // The Through field has second precision. Include the whole selected second.

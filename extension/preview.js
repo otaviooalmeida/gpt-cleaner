@@ -14,12 +14,14 @@
       header, footer { padding: 14px 16px; }
       header { font-size: 17px; font-weight: 650; }
       small { display: block; font-size: 12px; opacity: .75; }
-      button, input { font: inherit; color: inherit; border-radius: 8px; padding: 6px 9px;
+      button, input, select { font: inherit; color: inherit; border-radius: 8px; padding: 6px 9px;
         border: 1px solid #8886; background: transparent; }
       button { cursor: pointer; }
       button:hover { background: #8882; }
       header button { margin-left: auto; border: 0; font-size: 20px; padding: 0 6px; }
       label { justify-content: space-between; margin: 0 16px 8px; }
+      select { flex: 1; min-width: 0; background: Canvas; }
+      summary { margin: 0 16px 12px; cursor: pointer; color: light-dark(#076654, #70dfc6); }
       input { width: 74%; min-width: 0; font-size: 13px; }
       nav { padding: 0 16px 12px; justify-content: space-between; }
       nav button { border: 0; color: light-dark(#076654, #70dfc6); }
@@ -37,15 +39,32 @@
     </style>
     <section aria-label="GPT Cleaner">
       <header>Library images <button aria-label="Close">×</button></header>
-      <label>From <input type="datetime-local" step="1"></label>
-      <label>Through <input type="datetime-local" step="1"></label>
-      <nav><small></small><button>Clear dates</button></nav>
+      <label>Delete from
+        <select>
+          <option value="">All dates</option>
+          <option value="1w">1 week ago and older</option>
+          <option value="2w">2 weeks ago and older</option>
+          <option value="1m">1 month ago and older</option>
+          <option value="2m">2 months ago and older</option>
+          <option value="3m">3 months ago and older</option>
+          <option value="6m">6 months ago and older</option>
+          <option value="12m">1 year ago and older</option>
+          <option value="custom" hidden>Exact date range</option>
+        </select>
+      </label>
+      <details>
+        <summary>Or select an exact date range</summary>
+        <label>From <input type="datetime-local" step="1"></label>
+        <label>Through <input type="datetime-local" step="1"></label>
+        <nav><small></small><button>Clear dates</button></nav>
+      </details>
       <div id="list"></div>
       <footer><output aria-live="polite"></output><button>Stop</button></footer>
       <button id="trash" hidden></button>
     </section>`
   document.body.append(host)
 
+  const age = panel.querySelector("select")
   const [from, through] = panel.querySelectorAll("input")
   const list = panel.querySelector("#list")
   const status = panel.querySelector("output")
@@ -141,6 +160,7 @@
   }
 
   async function load() {
+    if (age.value && age.value !== "custom") through.value = ageCutoff(age.value)
     complete = false
     started = performance.now()
     throttles = ""
@@ -187,7 +207,7 @@
     const { signal } = scan
     started = performance.now()
     throttles = ""
-    from.disabled = through.disabled = clear.disabled = more.disabled = true
+    age.disabled = from.disabled = through.disabled = clear.disabled = more.disabled = true
     trash.hidden = true
     action.textContent = "Stop"
     status.textContent = `Moving 0 of ${batch.length} to Trash…`
@@ -205,7 +225,7 @@
         (stopped ? "Stopped." : `${error.message} Refresh to verify.`) + rate(removed.size, "images")
     } finally {
       scan = null
-      from.disabled = through.disabled = clear.disabled = more.disabled = false
+      age.disabled = from.disabled = through.disabled = clear.disabled = more.disabled = false
       action.textContent = "Refresh"
       action.disabled = false
       if (host.isConnected) {
@@ -223,9 +243,17 @@
       status.textContent = "Stopping after the current batch…"
     }
   }
-  from.oninput = through.oninput = () => render()
+  age.onchange = () => {
+    from.value = ""
+    through.value = age.value ? ageCutoff(age.value) : ""
+    render()
+  }
+  from.oninput = through.oninput = () => {
+    age.value = from.value || through.value ? "custom" : ""
+    render()
+  }
   clear.onclick = () => {
-    from.value = through.value = ""
+    age.value = from.value = through.value = ""
     render()
   }
   load()

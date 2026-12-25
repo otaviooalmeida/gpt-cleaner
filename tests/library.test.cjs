@@ -72,6 +72,15 @@ test("never treats a broken cursor or rate limit as completion", async () => {
   await assert.rejects(Array.fromAsync(fixture(limited(), limited(), limited()).pages), /Rate limited/)
 })
 
+test("age presets preserve local time and clamp short months", () => {
+  const cutoff = runInNewContext(source + "\n;ageCutoff")
+  const march = new Date(2024, 2, 31, 12, 15, 30, 999)
+  assert.equal(cutoff("1w", march), "2024-03-24T12:15:30")
+  assert.equal(cutoff("1m", march), "2024-02-29T12:15:30")
+  assert.equal(cutoff("3m", march), "2023-12-31T12:15:30")
+  assert.equal(cutoff("12m", new Date(2024, 1, 29, 9)), "2023-02-28T09:00:00")
+})
+
 test("includes both bounds to the second and excludes undated images from filtered results", () => {
   const { inRange } = fixture()
   const t = Date.parse("2025-05-01T15:00:00Z")
