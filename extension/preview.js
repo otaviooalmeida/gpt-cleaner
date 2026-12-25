@@ -33,8 +33,10 @@
       output { flex: 1; min-width: 0; overflow-wrap: anywhere; }
       footer button { background: #087866; color: white; border: 0; padding: 8px 14px; }
       footer button:hover { background: #065e50; }
-      #trash { background: #b42318; color: white; margin: 0 16px 14px; padding: 9px; font-weight: 600; border: 0; }
+      #trash, #permanent { margin: 0 16px 10px; padding: 9px; font-weight: 600; }
+      #trash { background: #b42318; color: white; border: 0; }
       #trash:hover { background: #941d14; }
+      #permanent { color: light-dark(#a61b12, #ffa39b); border-color: currentColor; margin-bottom: 14px; }
       button:disabled { opacity: .55; cursor: default; }
     </style>
     <section aria-label="GPT Cleaner">
@@ -61,6 +63,7 @@
       <div id="list"></div>
       <footer><output aria-live="polite"></output><button>Stop</button></footer>
       <button id="trash" hidden></button>
+      <button id="permanent" hidden></button>
     </section>`
   document.body.append(host)
 
@@ -70,6 +73,7 @@
   const status = panel.querySelector("output")
   const action = panel.querySelector("footer button")
   const trash = panel.querySelector("#trash")
+  const permanent = panel.querySelector("#permanent")
   const clear = panel.querySelector("nav button")
   panel.querySelector("nav small").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone + " · inclusive"
   let images = []
@@ -101,7 +105,7 @@
     const detail = document.createElement("small")
     detail.textContent = image.time == null ? "Timestamp unavailable"
       : image.source + " · " + new Date(image.time).toLocaleString()
-    if (!image.canTrash) detail.textContent += " · Preview only"
+    if (!image.canDelete) detail.textContent += " · Preview only"
     name.append(detail)
     item.append(name)
     if (image.thumbnail && URL.canParse(image.thumbnail, location.origin)) {
@@ -130,7 +134,7 @@
 
   function render(reset = true) {
     targets = []
-    trash.hidden = true
+    trash.hidden = permanent.hidden = true
     if (reset) {
       list.replaceChildren()
       list.scrollTop = 0
@@ -144,9 +148,11 @@
     }
     const visible = images.filter(({ time }) => inRange(time, start, end))
     if (complete && !scan) {
-      targets = visible.filter(image => image.canTrash)
-      trash.hidden = !targets.length
-      trash.textContent = `Move ${targets.length} matching image${targets.length === 1 ? "" : "s"} to Trash…`
+      targets = visible.filter(image => image.canDelete)
+      trash.hidden = permanent.hidden = !targets.length
+      const count = `${targets.length} matching image${targets.length === 1 ? "" : "s"}`
+      trash.textContent = `Move ${count} to Trash…`
+      permanent.textContent = `Permanently delete ${count}…`
     }
     const missing = images.filter(image => image.time == null).length
     status.textContent = `${visible.length} of ${images.length} images`
@@ -192,8 +198,9 @@
     }
   }
 
-  trash.onclick = async event => {
+  trash.onclick = permanent.onclick = async event => {
     if (!event.isTrusted || scan || !complete || !targets.length) return
+    const forever = event.currentTarget === permanent
     const batch = targets.slice()
     const start = from.value ? Date.parse(from.value) : -Infinity
     const end = through.value ? Date.parse(through.value) : Infinity
@@ -201,23 +208,30 @@
     const scope = from.value || through.value
       ? `Local date range: ${from.value || "no lower bound"} through ${through.value || "no upper bound"}`
       : "No date filter. This includes all eligible images, even undated ones."
-    if (!confirm(`Move ${batch.length} Library image${batch.length === 1 ? "" : "s"} to Trash?\n\n${scope}\nThis includes matches beyond the displayed rows. ChatGPT permanently deletes trashed files after 30 days.`)) return
+    const count = `${batch.length} Library image${batch.length === 1 ? "" : "s"}`
+    const details = `${scope}\nThis includes matches beyond the displayed rows.`
+    if (forever) {
+      const phrase = `DELETE ${batch.length}`
+      if (prompt(`Permanently delete ${count}?\n\n${details}\nThis skips Trash and cannot be undone.\n\nType ${phrase} to confirm.`) !== phrase) return
+    } else if (!confirm(`Move ${count} to Trash?\n\n${details}\nChatGPT permanently deletes trashed files after 30 days.`)) return
 
     scan = new AbortController()
     const { signal } = scan
     started = performance.now()
     throttles = ""
     age.disabled = from.disabled = through.disabled = clear.disabled = more.disabled = true
-    trash.hidden = true
+    trash.hidden = permanent.hidden = true
     action.textContent = "Stop"
-    status.textContent = `Moving 0 of ${batch.length} to Trash…`
+    const remove = forever ? api.deletePermanently : api.trash
+    const verb = forever ? "Permanently deleted" : "Moved"
+    status.textContent = `${verb} 0 of ${batch.length}…`
     const removed = new Set()
     try {
-      for await (const image of api.trash(batch, signal)) {
+      for await (const image of remove(batch, signal)) {
         removed.add(image.id)
-        status.textContent = `Moved ${removed.size} of ${batch.length}` + rate(removed.size, "images")
+        status.textContent = `${verb} ${removed.size} of ${batch.length}` + rate(removed.size, "images")
       }
-      progress = `Moved ${removed.size} to Trash` + rate(removed.size, "images")
+      progress = `${verb} ${removed.size}` + (forever ? "" : " to Trash") + rate(removed.size, "images")
     } catch (error) {
       const stopped = error === signal.reason
       complete = stopped
@@ -240,7 +254,7 @@
     scan.abort()
     if (from.disabled) {
       action.disabled = true
-      status.textContent = "Stopping after the current batch…"
+      status.textContent = "Stopping after the current request…"
     }
   }
   age.onchange = () => {

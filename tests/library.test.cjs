@@ -23,6 +23,10 @@ function fixture(...responses) {
       assert.equal(options.headers["Content-Type"], "application/json")
       batch = JSON.parse(options.body).files
       deletes.push({ batch, now })
+    } else if (options.method === "DELETE") {
+      assert.equal(options.body, undefined)
+      assert.equal(url.searchParams.get("soft_delete"), "false")
+      deletes.push({ url, now })
     } else assert.equal(options.method, "GET")
     const next = responses.shift()
     if (typeof next === "function") {
@@ -34,14 +38,15 @@ function fixture(...responses) {
     return next instanceof Response ? next : Response.json(next)
   }
   const { libraryClient, fileTime, inRange } = runInNewContext(source + "\n;({ libraryClient, fileTime, inRange })", {
-    fetch, URL, AbortSignal, clearTimeout,
+    fetch, URL, URLSearchParams, AbortSignal, clearTimeout,
     Date: class extends Date { static now() { return now } },
     setTimeout(fn, delay) { now += delay; queueMicrotask(fn) }
   })
   const api = libraryClient(ms => waits.push(ms))
   const controller = new AbortController()
   return { requests, deletes, waits, state, controller, fileTime, inRange,
-    pages: api.pages(controller.signal), trash: images => api.trash(images, controller.signal) }
+    pages: api.pages(controller.signal), trash: images => api.trash(images, controller.signal),
+    permanent: images => api.deletePermanently(images, controller.signal) }
 }
 
 const image = { kind: "file", id: "a", name: "same.png", file_id: "file-a", mime_type: "image/png", file_upload_time: 1700000000 }
@@ -117,6 +122,43 @@ test("trashes only approved IDs, preserving distinct file and directory metadata
   assert.equal(f.deletes.length, 1)
 })
 
+test("permanently deletes only selected active files with their exact metadata", async () => {
+  const trashed = { ...image, id: "old", trashed_at: 1700000000 }
+  const f = fixture({ items: [...files.items, trashed], cursor: null }, { success: true })
+  const targets = (await f.pages.next()).value
+  assert.equal(targets.length, 2)
+  assert.deepEqual(await Array.fromAsync(f.permanent([targets[1]])), [targets[1]])
+  assert.equal(f.deletes.length, 1)
+  const { url } = f.deletes[0]
+  assert.equal(url.pathname, "/backend-api/files/library/files/b")
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    file_id: "file-b", file_name: "a&b #1.png", parent_directory_id: "dir", soft_delete: "false"
+  })
+})
+
+test("permanent deletion honors pacing and stops on uncertain results without falling back to Trash", async () => {
+  for (const failure of [{ success: false }, {}, new Response(null, { status: 409 }), Error("timeout")]) {
+    const f = fixture(listing(3), limited("12"), { success: true }, failure)
+    const run = f.permanent((await f.pages.next()).value)
+    assert.equal((await run.next()).value.id, "id-0")
+    await assert.rejects(run.next())
+    assert.deepEqual(f.deletes.map(d => d.now), [0, 12000, 14400])
+    assert.deepEqual(f.deletes.map(d => d.url.pathname.split("/").pop()), ["id-0", "id-0", "id-1"])
+    assert.equal(f.deletes[0].url.searchParams.has("parent_directory_id"), false)
+  }
+})
+
+test("Stop preserves an in-flight permanent deletion and prevents the next one", async () => {
+  const f = fixture(files, () => {
+    f.controller.abort()
+    return Response.json({ success: true })
+  })
+  const run = f.permanent((await f.pages.next()).value)
+  assert.equal((await run.next()).value.id, "a")
+  await assert.rejects(run.next(), { name: "AbortError" })
+  assert.equal(f.deletes.length, 1)
+})
+
 test("sends 25 at a time and matches out-of-order confirmations by Library ID", async () => {
   const f = fixture(listing(51), success, success, success)
   const targets = (await f.pages.next()).value
@@ -146,10 +188,13 @@ test("refuses changed accounts, missing IDs, non-owned images and malformed path
   const targets = (await f.pages.next()).value
   f.state.account = "other"
   await assert.rejects(Array.fromAsync(f.trash(targets)), /Account changed/)
+  await assert.rejects(Array.fromAsync(f.permanent(targets)), /Account changed/)
   assert.equal(f.deletes.length, 0)
   for (const invalid of [{ file_id: null }, { id: ".." }, { access_kind: "shared" }]) {
     const g = fixture({ items: [{ ...image, ...invalid }], cursor: null })
-    await assert.rejects(Array.fromAsync(g.trash((await g.pages.next()).value)), /Invalid file/)
+    const invalidTargets = (await g.pages.next()).value
+    await assert.rejects(Array.fromAsync(g.trash(invalidTargets)), /Invalid file/)
+    await assert.rejects(Array.fromAsync(g.permanent(invalidTargets)), /Invalid file/)
     assert.equal(g.deletes.length, 0)
   }
 })

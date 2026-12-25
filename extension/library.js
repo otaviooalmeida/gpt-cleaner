@@ -6,11 +6,11 @@ function libraryClient(report = () => {}) {
   let cooldown = 0
   let owner
 
-  async function request(path, signal, token, files) {
-    const deleting = files !== undefined
+  async function request(path, signal, token, method = "GET", files) {
+    const deleting = method !== "GET"
     const pace = deleting ? writes : reads
     const headers = token ? { Authorization: "Bearer " + token } : {}
-    if (deleting) headers["Content-Type"] = "application/json"
+    if (files) headers["Content-Type"] = "application/json"
     for (let attempt = 0; ; attempt++) {
       const delay = Math.max(cooldown, token ? pace.next : 0) - Date.now()
       if (delay > 0) {
@@ -25,10 +25,10 @@ function libraryClient(report = () => {}) {
         pace.starts.push(now)
       }
 
-      // Stop cancels reads and pending work. Let an in-flight batch settle.
+      // Stop cancels reads and pending work. Let an in-flight write settle.
       const timeout = AbortSignal.timeout(30000)
       const response = await fetch(new URL(path, "https://chatgpt.com"), {
-        method: deleting ? "POST" : "GET", headers, body: deleting ? JSON.stringify({ files }) : undefined,
+        method, headers, body: files ? JSON.stringify({ files }) : undefined,
         mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
         signal: deleting ? timeout : AbortSignal.any([signal, timeout])
       })
@@ -100,7 +100,7 @@ function libraryClient(report = () => {}) {
           time: created ?? fileTime(item.file_upload_time),
           source: created == null ? "Uploaded" : "Recorded",
           thumbnail: item.thumbnail_url,
-          canTrash: Boolean(owner && item.name && safeId(item.id) && safeId(item.file_id) &&
+          canDelete: Boolean(owner && item.name && safeId(item.id) && safeId(item.file_id) &&
             (item.parent_directory_id == null || safeId(item.parent_directory_id)) &&
             (item.access_kind == null || item.access_kind === "owned"))
         })
@@ -109,17 +109,33 @@ function libraryClient(report = () => {}) {
     } while (cursor)
   }
 
-  async function* trash(images, signal) {
-    if (!images.length || images.some(image => !image.canTrash)) throw Error("Invalid file selection.")
+  async function authorize(images, signal) {
+    if (!images.length || images.some(image => !image.canDelete)) throw Error("Invalid file selection.")
     const { accessToken, key } = await session(signal)
     if (!key || key !== owner) throw Error("Account changed. Refresh the Library first.")
+    return accessToken
+  }
+
+  async function* deletePermanently(images, signal) {
+    const token = await authorize(images, signal)
+    for (const image of images) {
+      const query = new URLSearchParams({ file_id: image.fileId, file_name: image.name, soft_delete: "false" })
+      if (image.parentId) query.set("parent_directory_id", image.parentId)
+      const result = await request(`/backend-api/files/library/files/${image.id}?${query}`, signal, token, "DELETE")
+      if (result?.success !== true) throw Error("ChatGPT did not confirm permanent deletion.")
+      yield image
+    }
+  }
+
+  async function* trash(images, signal) {
+    const accessToken = await authorize(images, signal)
     for (let i = 0; i < images.length; i += batchSize) {
       const batch = images.slice(i, i + batchSize)
       const files = batch.map(image => ({
         library_file_id: image.id, file_id: image.fileId,
         parent_directory_id: image.parentId ?? null, file_name: image.name
       }))
-      const result = await request("/backend-api/files/library/files/delete-batch", signal, accessToken, files)
+      const result = await request("/backend-api/files/library/files/delete-batch", signal, accessToken, "POST", files)
       // HTTP 200 can include per-file failures. Keep confirmed progress before stopping.
       const rows = Array.isArray(result?.files) ? result.files : []
       let confirmed = 0
@@ -137,7 +153,7 @@ function libraryClient(report = () => {}) {
     }
   }
 
-  return { pages, trash }
+  return { pages, trash, deletePermanently }
 }
 
 function safeId(id) {

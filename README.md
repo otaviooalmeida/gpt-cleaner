@@ -1,6 +1,6 @@
 # GPT Cleaner
 
-A Chrome extension that previews ChatGPT Library images by timestamp and moves confirmed matches to Trash. It fetches metadata in pages without scrolling Space.
+A Chrome extension that previews ChatGPT Library images by timestamp and lets you move matches to Trash or permanently delete them. It fetches metadata in pages without scrolling Space.
 
 ## Use
 
@@ -9,13 +9,17 @@ A Chrome extension that previews ChatGPT Library images by timestamp and moves c
 3. Choose an age under **Delete from** to preview images that old or older. For example, **3 months ago and older** includes images through the same local time three calendar months ago. Shorter months use their last day if needed. **Refresh** recalculates the cutoff.
    Expand **Or select an exact date range** to inspect the cutoff or edit **From**, **Through**, or both in your local timezone. Both endpoints include the entire selected second. **All dates** and **Clear dates** show all retrieved images.
 4. **Stop** keeps partial results. **Refresh** starts a fresh scan. Results are sorted newest first after loading. **Show more** displays another 40 matches without fetching another Library page.
-5. Once loading completes, review the range and count, then choose **Move to Trash** and confirm. This covers all eligible matches, including rows beyond the displayed 40. **With both dates empty, this includes the entire retrieved set of eligible images.** ChatGPT's confirmation screen says files in Trash are permanently deleted after 30 days. GPT Cleaner never empties Trash.
+5. Once loading completes, review the range and count. Both actions cover all eligible matches, including rows beyond the displayed 40. **With both dates empty, this includes every eligible image retrieved.**
+   - **Move to Trash** asks for confirmation. [ChatGPT lets you restore files for up to 30 days when Trash is available](https://help.openai.com/en/articles/20001052-using-library-to-manage-files-in-chatgpt).
+   - **Permanently delete** asks you to type `DELETE` followed by a space and the matching count, such as `DELETE 12`. **This skips Trash and cannot be undone.** GPT Cleaner never empties Trash or targets files already in it.
 
 **Recorded** means the Library record timestamp. **Uploaded** is the fallback when the record timestamp is missing or invalid. Neither establishes when the original photo was taken. Undated images appear only with both filters empty. Thumbnails are optional.
 
 ## Deletion and throughput
 
-Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. GPT Cleaner sends [batches of up to 25 images](https://gist.github.com/ElektroStudios/26c7997f9583a07a45845c74861ec3c2) one at a time. **Stop** lets the current batch finish and prevents the next one from starting.
+Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. **Stop** lets the current request finish and prevents the next one from starting.
+
+Trash uses [batches of up to 25 images](https://gist.github.com/ElektroStudios/26c7997f9583a07a45845c74861ec3c2). Permanent deletion uses ChatGPT's per-file `DELETE` request with `soft_delete=false`, one image at a time. Direct deletion of active files has only been tested with mock responses. If ChatGPT rejects it, GPT Cleaner stops without moving the image to Trash.
 
 ChatGPT can [report individual failures even on HTTP 200](https://community.openai.com/t/unable-to-delete-a-specific-file-from-space-delete-batch-returns-409/1411257). GPT Cleaner counts only images confirmed by Library ID. If a batch is incomplete or ambiguous, it stops without replaying the batch. Refresh the Library before trying again.
 
@@ -25,6 +29,7 @@ The panel reports average pages or confirmed images per second. These are local 
 | --- | ---: | ---: |
 | List Library pages | 150 ms | 100 ms |
 | Move one batch to Trash | 1,200 ms | 250 ms |
+| Permanently delete one image | 1,200 ms | 250 ms |
 
 Intervals are measured between request starts. Every four successes, the interval shrinks by 20% down to the current minimum. A 429 raises that minimum, slows the queue and displays the number of recent attempts. The extension honors `Retry-After` and waits at least 5 then 10 seconds for up to two retries. A wait over 60 seconds stops the run. Other errors stop immediately without automatic replay.
 
