@@ -393,14 +393,46 @@ test("concurrent 429s share the longest cooldown, halve the rate once and retry 
     ["file-0", "file-1", "file-2", "file-0", "file-1", "file-3"])
 })
 
-for (const [mode, cap, size, gap] of [["permanent", 12, 1, 125], ["trash", 3, 25, 250]]) {
+test("permanent concurrency backs off on flat throughput and probes again after a stable window", () => {
+  let now = 0
+  const tune = runInNewContext(source + "\n;tunePermanent", { Date: { now: () => now } })
+  const pace = { limit: 3, max: 16, gap: 400, round: 0 }
+  tune(pace, now)
+  function confirm(count, interval) {
+    for (let i = 0; i < count; i++) {
+      now += interval
+      tune(pace, now - 100)
+    }
+    return pace.limit
+  }
+  assert.equal(confirm(4, 400), 5) // Baseline of 2.5 images/s.
+  assert.equal(confirm(5, 250), 7) // Improved to 4 images/s.
+  assert.equal(confirm(7, 250), 5) // The extra slots didn't help.
+  assert.equal(confirm(5, 350), 5) // Don't penalize the smaller queue.
+  assert.equal(confirm(5, 350), 7)
+  assert.equal(confirm(7, 100), 7) // Ignore short bursts.
+  pace.sample = null
+  tune(pace, now - 6800)
+  assert.equal(confirm(16, 125), 16)
+  assert.equal(confirm(16, 150), 15) // Throughput fell at the cap.
+  pace.round++
+  pace.limit = 1
+  assert.equal(confirm(4, 800), 1) // Fresh baseline after a 429.
+  assert.equal(confirm(1, 800), 2)
+})
+
+for (const [mode, cap, size, gap] of [["permanent", 16, 1, 125], ["trash", 3, 25, 250]]) {
   test(`${mode} caps concurrency at ${cap} slots and a 429 resets it to one`, { timeout: 3000 }, async () => {
     const ok = (_, batch) => batch ? success(0, batch) : Response.json({ success: true })
     const burst = holdRequests(cap)
     const retry = holdRequests(1)
     const warmup = 50
     const count = (warmup + cap + 2) * size
-    const f = fixture(listing(count), ...Array(warmup).fill(ok), ...burst.handlers, ...retry.handlers, ok, ok)
+    const initialResponse = (now, batch) => {
+      if (mode === "permanent") f.state.advance(6800) // Slow first response sizes the queue at the cap.
+      return ok(now, batch)
+    }
+    const f = fixture(listing(count), initialResponse, ...Array(warmup - 1).fill(ok), ...burst.handlers, ...retry.handlers, ok, ok)
     const result = Array.fromAsync(f[mode]((await f.pages.next()).value))
     await burst.started
     await new Promise(resolve => setTimeout(resolve, 10))

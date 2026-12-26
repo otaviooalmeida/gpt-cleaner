@@ -17,7 +17,7 @@ A Chrome extension that previews ChatGPT Library images by timestamp and lets yo
 
 ## Deletion and throughput
 
-Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. **Stop** cancels queued requests and retries. Active requests can still finish, covering up to 75 images for Trash or 12 for permanent deletion. The panel counts confirmed results as they arrive.
+Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. **Stop** cancels queued requests and retries. Active requests can still finish, covering up to 75 images for Trash or 16 for permanent deletion. The panel counts confirmed results as they arrive.
 
 Trash sends [up to 25 images per request](https://gist.github.com/ElektroStudios/26c7997f9583a07a45845c74861ec3c2). Permanent deletion uses one continuous queue. The panel groups progress by 25 confirmed images. A slow response at a group boundary leaves other slots free to process more images. ChatGPT still receives one `DELETE` request with `soft_delete=false` per image. Direct deletion of active files has only been tested with mock responses. If ChatGPT rejects it, GPT Cleaner stops without moving the image to Trash.
 
@@ -31,9 +31,11 @@ The panel reports average pages or confirmed images per second. These are local 
 | Move one batch to Trash | 500 ms | 250 ms |
 | Permanently delete one image | 400 ms | 125 ms |
 
-Both modes start with up to three active requests. Trash stays capped at three. Permanent deletion targets 2.5 starts per second initially. The first successful response time helps size the queue up to 12 concurrent requests. The displayed average includes startup time and counts only confirmed images, so it can start lower.
+Both modes start with up to three active requests. Trash stays capped at three. Permanent deletion initially targets 2.5 starts per second and uses the first successful response time to size the queue, up to 16 concurrent requests. The displayed average includes startup time and counts only confirmed images, so it can start lower.
 
-Each mode tracks its own pace. Every four successful requests add one slot up to the cap and shorten the interval between starts by 20% down to the current minimum.
+Permanent deletion measures confirmed images per second over at least one second and a full queue of responses (minimum four). It tries up to two extra slots at a time (one after a 429) and keeps them if throughput improves by at least 3%. At the cap, a drop of more than 10% also removes one slot. After backing off, it holds the smaller queue for one measurement before trying again.
+
+Each mode tracks its own pace. Every four successful requests shorten the interval between starts by 20% down to the current minimum. Trash also recovers one slot at a time after throttling.
 
 An HTTP 429 pauses both modes. Overlapping rate limits use the longest cooldown and slow the queue once. The extension honors `Retry-After` and waits at least 5 then 10 seconds for up to two retries per rejected request. The throttled mode resumes with one active request and doubles its interval. A long server cooldown can also raise the minimum interval. The estimate includes the time from the first recent request through the 429 response and the server’s retry delay.
 
