@@ -294,18 +294,18 @@ test("adapts to a simulated 30-per-minute rolling window after one rejection", a
   assert.ok(f.deletes.at(-1).now < 210000)
 })
 
-function holdThree() {
+function holdRequests(count = 3) {
   const started = Promise.withResolvers()
-  const replies = Array.from({ length: 3 }, () => Promise.withResolvers())
+  const replies = Array.from({ length: count }, () => Promise.withResolvers())
   const handlers = replies.map(({ promise }, index) => () => {
-    if (index === 2) started.resolve()
+    if (index === count - 1) started.resolve()
     return promise
   })
   return { handlers, started: started.promise, replies }
 }
 
-test("caps concurrent writes at three, drains after Stop and preserves out-of-order results", async () => {
-  const { handlers, started, replies } = holdThree()
+test("starts with three concurrent writes, drains after Stop and preserves out-of-order results", async () => {
+  const { handlers, started, replies } = holdRequests()
   const f = fixture(listing(5), ...handlers)
   const run = f.permanent((await f.pages.next()).value)
   const first = run.next()
@@ -324,7 +324,7 @@ test("caps concurrent writes at three, drains after Stop and preserves out-of-or
 })
 
 test("a failed batch blocks new work while concurrent successes still count", async () => {
-  const { handlers, started, replies } = holdThree()
+  const { handlers, started, replies } = holdRequests()
   const f = fixture(listing(100), ...handlers)
   const run = f.trash((await f.pages.next()).value)
   const ids = []
@@ -341,7 +341,7 @@ test("a failed batch blocks new work while concurrent successes still count", as
 })
 
 test("concurrent 429s share the longest cooldown, halve the rate once and retry only rejected IDs", async () => {
-  const { handlers, started, replies } = holdThree()
+  const { handlers, started, replies } = holdRequests()
   const f = fixture(listing(4), ...handlers, ...Array(3).fill({ success: true }))
   const result = Array.fromAsync(f.permanent((await f.pages.next()).value))
   await started
@@ -352,4 +352,24 @@ test("concurrent 429s share the longest cooldown, halve the rate once and retry 
   assert.deepEqual(f.deletes.map(d => d.now), [0, 500, 1000, 13100, 14100, 15100])
   assert.deepEqual(f.deletes.map(d => d.url.searchParams.get("file_id")),
     ["file-0", "file-1", "file-2", "file-0", "file-1", "file-3"])
+})
+
+test("permanent deletion grows to eight slots and a 429 resets it to one", { timeout: 3000 }, async () => {
+  const ok = { success: true }
+  const burst = holdRequests(8)
+  const retry = holdRequests(1)
+  const f = fixture(listing(60), ...Array(50).fill(ok), ...burst.handlers, ...retry.handlers, ok, ok)
+  const result = Array.fromAsync(f.permanent((await f.pages.next()).value))
+  await burst.started
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(f.deletes.length, 58)
+  assert.equal(f.deletes[57].now - f.deletes[56].now, 125)
+  burst.replies[0].resolve(limited("5"))
+  for (const reply of burst.replies.slice(1)) reply.resolve(Response.json(ok))
+  await retry.started
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(f.deletes.length, 59)
+  assert.equal(f.deletes[58].url.href, f.deletes[50].url.href)
+  retry.replies[0].resolve(Response.json(ok))
+  assert.equal(new Set((await result).map(row => row.id)).size, 60)
 })

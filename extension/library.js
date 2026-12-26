@@ -1,10 +1,13 @@
 // These are client pacing bounds, not published ChatGPT quotas.
 function libraryClient(report = () => {}) {
   const batchSize = 25
-  const maxConcurrent = 3
   const retryWrite = Symbol()
-  const reads = { round: 0, gap: 150, floor: 100, next: 0, streak: 0, starts: [] }
-  const writes = { round: 0, limit: maxConcurrent, gap: 500, floor: 250, next: 0, streak: 0, starts: [] }
+  const paceState = () => ({ round: 0, next: 0, streak: 0, starts: [] })
+  const reads = { ...paceState(), gap: 150, floor: 100 }
+  const writes = {
+    POST: { ...paceState(), size: batchSize, send: trashBatch, limit: 3, max: 3, gap: 500, floor: 250 },
+    DELETE: { ...paceState(), size: 1, send: deleteOne, limit: 3, max: 8, gap: 500, floor: 125 }
+  }
   let cooldown = 0
   let owner
 
@@ -16,7 +19,7 @@ function libraryClient(report = () => {}) {
 
   async function request(path, signal, token, { method = "GET", files, attempt = 0 } = {}) {
     const deleting = method !== "GET"
-    const pace = deleting ? writes : reads
+    const pace = deleting ? writes[method] : reads
     const headers = token ? { Authorization: "Bearer " + token } : {}
     if (files) headers["Content-Type"] = "application/json"
     for (;; attempt++) {
@@ -66,7 +69,7 @@ function libraryClient(report = () => {}) {
       if (!response.ok) throw Error(`ChatGPT returned HTTP ${response.status}.`)
       const result = await response.json().catch(() => { throw Error("Unexpected response from ChatGPT.") })
       if (token && round === pace.round && (!deleting || result?.success === true) && ++pace.streak === 4) {
-        if (deleting) pace.limit = Math.min(maxConcurrent, pace.limit + 1)
+        if (deleting) pace.limit = Math.min(pace.max, pace.limit + 1)
         pace.gap = Math.max(pace.floor, Math.ceil(pace.gap * 0.8))
         pace.streak = 0
       }
@@ -134,7 +137,7 @@ function libraryClient(report = () => {}) {
 
   async function* trash(images, signal) {
     const token = await authorize(images, signal)
-    yield* queue(images, signal, token, batchSize, trashBatch)
+    yield* queue(images, signal, token, writes.POST)
   }
 
   async function* deletePermanently(images, signal, onBatch = () => {}) {
@@ -145,11 +148,12 @@ function libraryClient(report = () => {}) {
       const batch = images.slice(i * batchSize, (i + 1) * batchSize)
       onBatch(i + 1, total)
       // Permanent deletion is per file. Finish this group and its retries first.
-      yield* queue(batch, signal, token, 1, deleteOne)
+      yield* queue(batch, signal, token, writes.DELETE)
     }
   }
 
-  async function* queue(images, signal, accessToken, size, send) {
+  async function* queue(images, signal, accessToken, pace) {
+    const { size, send } = pace
     const pending = new Set()
     const retries = []
     let index = 0, failure
@@ -171,8 +175,8 @@ function libraryClient(report = () => {}) {
 
     for (;;) {
       let timer, wake
-      if (!failure && !signal.aborted && (retries.length || index < images.length) && pending.size < writes.limit) {
-        const delay = nextDelay(writes)
+      if (!failure && !signal.aborted && (retries.length || index < images.length) && pending.size < pace.limit) {
+        const delay = nextDelay(pace)
         if (delay <= 0) {
           launch()
           continue

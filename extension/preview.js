@@ -34,9 +34,16 @@
       footer button { background: #087866; color: white; border: 0; padding: 8px 14px; }
       footer button:hover { background: #065e50; }
       #trash, #permanent { margin: 0 16px 10px; padding: 9px; font-weight: 600; }
-      #trash { background: #b42318; color: white; border: 0; }
-      #trash:hover { background: #941d14; }
+      #trash, #accept { background: #b42318; color: white; border: 0; }
+      #trash:hover, #accept:hover { background: #941d14; }
       #permanent { color: light-dark(#a61b12, #ffa39b); border-color: currentColor; margin-bottom: 14px; }
+      #review { border-top: 1px solid #8884; padding: 14px 16px; }
+      #review strong { font-size: 16px; }
+      #review p { margin: 6px 0; }
+      #review nav { padding: 14px 0 0; justify-content: flex-end; }
+      #review button { padding: 8px 12px; font-weight: 600; }
+      #cancel { color: inherit; border: 1px solid #8886; }
+      #review .warning { color: light-dark(#a61b12, #ffa39b); font-weight: 600; }
       button:disabled { opacity: .55; cursor: default; }
     </style>
     <section aria-label="GPT Cleaner">
@@ -60,6 +67,13 @@
         <label>Through <input type="datetime-local" step="1"></label>
         <nav><small></small><button>Clear dates</button></nav>
       </details>
+      <div id="review" role="group" aria-labelledby="question" aria-describedby="scope notice" hidden>
+        <strong id="question"></strong>
+        <p id="scope"></p>
+        <p id="notice"></p>
+        <small>Includes matches beyond the displayed rows. Stop lets active requests finish.</small>
+        <nav><button id="cancel">Cancel</button><button id="accept"></button></nav>
+      </div>
       <div id="list"></div>
       <footer><output aria-live="polite"></output><button>Stop</button></footer>
       <button id="trash" hidden></button>
@@ -74,6 +88,9 @@
   const action = panel.querySelector("footer button")
   const trash = panel.querySelector("#trash")
   const permanent = panel.querySelector("#permanent")
+  const review = panel.querySelector("#review")
+  const cancel = panel.querySelector("#cancel")
+  const accept = panel.querySelector("#accept")
   const clear = panel.querySelector("nav button")
   panel.querySelector("nav small").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone + " · inclusive"
   let images = []
@@ -138,6 +155,8 @@
   }
 
   function render(reset = true) {
+    review.hidden = true
+    accept.onclick = null
     targets = []
     trash.hidden = permanent.hidden = true
     if (reset) {
@@ -203,22 +222,43 @@
     }
   }
 
-  trash.onclick = permanent.onclick = async event => {
-    if (!event.isTrusted || scan || !complete || !targets.length) return
-    const forever = event.currentTarget === permanent
+  trash.onclick = permanent.onclick = event => {
+    if (!event.isTrusted || scan || !complete || !targets.length || !review.hidden) return
+    const trigger = event.currentTarget
+    const forever = trigger === permanent
     const batch = targets.slice()
+    const count = `${batch.length} Library image${batch.length === 1 ? "" : "s"}`
+    panel.querySelector("#question").textContent = forever ? `Permanently delete ${count}?` : `Move ${count} to Trash?`
+    const range = [from.value && "From " + from.value.replace("T", " "), through.value && "Through " + through.value.replace("T", " ")]
+    panel.querySelector("#scope").textContent = range.filter(Boolean).join(" · ") || "All dates, including undated images."
+    const notice = panel.querySelector("#notice")
+    notice.classList.toggle("warning", forever)
+    notice.textContent = forever ? "This skips Trash and cannot be undone." : "Items in Trash are permanently deleted after 30 days."
+    accept.textContent = forever ? "Permanently delete" : "Move to Trash"
+    trash.hidden = permanent.hidden = true
+    review.hidden = false
+    cancel.focus()
+    cancel.onclick = () => {
+      review.hidden = true
+      accept.onclick = null
+      trash.hidden = permanent.hidden = false
+      trigger.focus()
+    }
+    accept.onclick = click => {
+      if (!click.isTrusted || review.hidden || scan || !complete) return
+      review.hidden = true
+      accept.onclick = null
+      startDeletion(batch, forever)
+    }
+  }
+  panel.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !review.hidden) cancel.click()
+  })
+
+  async function startDeletion(batch, forever) {
     const start = from.value ? Date.parse(from.value) : -Infinity
     const end = through.value ? Date.parse(through.value) : Infinity
     if (!from.validity.valid || !through.validity.valid || batch.some(image => !inRange(image.time, start, end))) return render()
-    const scope = from.value || through.value
-      ? `Local date range: ${from.value || "no lower bound"} through ${through.value || "no upper bound"}`
-      : "No date filter. This includes all eligible images, even undated ones."
-    const count = `${batch.length} Library image${batch.length === 1 ? "" : "s"}`
-    const details = `${scope}\nThis includes matches beyond the displayed rows. Stop lets active requests finish.`
-    if (forever) {
-      const phrase = `DELETE ${batch.length}`
-      if (prompt(`Permanently delete ${count}?\n\n${details}\nThis skips Trash and cannot be undone.\n\nType ${phrase} to confirm.`) !== phrase) return
-    } else if (!confirm(`Move ${count} to Trash?\n\n${details}\nChatGPT permanently deletes trashed files after 30 days.`)) return
 
     scan = new AbortController()
     const { signal } = scan

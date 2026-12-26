@@ -9,15 +9,15 @@ A Chrome extension that previews ChatGPT Library images by timestamp and lets yo
 3. Choose an age under **Delete from** to preview images that old or older. For example, **3 months ago and older** includes images through the same local time three calendar months ago. Shorter months use their last day if needed. **Refresh** recalculates the cutoff.
    Expand **Or select an exact date range** to inspect the cutoff or edit **From**, **Through**, or both in your local timezone. Both endpoints include the entire selected second. **All dates** and **Clear dates** show all retrieved images.
 4. **Stop** keeps partial results. **Refresh** starts a fresh scan. Results are sorted newest first after loading. **Show more** displays another 40 matches without fetching another Library page.
-5. Once loading completes, review the range and count. Both actions cover all eligible matches, including rows beyond the displayed 40. **With both dates empty, this includes every eligible image retrieved.**
-   - **Move to Trash** asks for confirmation. [ChatGPT lets you restore files for up to 30 days when Trash is available](https://help.openai.com/en/articles/20001052-using-library-to-manage-files-in-chatgpt).
-   - **Permanently delete** asks you to type `DELETE` followed by a space and the matching count, such as `DELETE 12`. **This skips Trash and cannot be undone.** GPT Cleaner never empties Trash or targets files already in it.
+5. Once loading completes, choose an action. Review the count and date range in the panel, then click the confirmation button. **Cancel**, Escape, or a filter change dismisses the confirmation. Both actions cover all eligible matches, including rows beyond the displayed 40. **With both dates empty, this includes every eligible image retrieved.**
+   - **Move to Trash** sends the matches to Trash. [ChatGPT lets you restore files for up to 30 days when Trash is available](https://help.openai.com/en/articles/20001052-using-library-to-manage-files-in-chatgpt).
+   - **Permanently delete** skips Trash and **cannot be undone**. GPT Cleaner never empties Trash or targets files already in it.
 
 **Recorded** means the Library record timestamp. **Uploaded** is the fallback when the record timestamp is missing or invalid. Neither establishes when the original photo was taken. Undated images appear only with both filters empty. Thumbnails are optional.
 
 ## Deletion and throughput
 
-Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. **Stop** cancels queued requests and retries. Up to three requests already in flight can still finish, covering up to 75 images for Trash or 3 for permanent deletion. The panel counts confirmed results as they arrive.
+Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. **Stop** cancels queued requests and retries. Active requests can still finish, covering up to 75 images for Trash or 8 for permanent deletion. The panel counts confirmed results as they arrive.
 
 Trash sends [up to 25 images per request](https://gist.github.com/ElektroStudios/26c7997f9583a07a45845c74861ec3c2). Permanent deletion groups images locally in batches of 25. The panel shows the current batch and the total number of confirmed images. Each batch finishes, including retries, before the next starts. ChatGPT still receives one `DELETE` request with `soft_delete=false` per image. Direct deletion of active files has only been tested with mock responses. If ChatGPT rejects it, GPT Cleaner stops without moving the image to Trash.
 
@@ -29,11 +29,11 @@ The panel reports average pages or confirmed images per second. These are local 
 | --- | ---: | ---: |
 | List Library pages | 150 ms | 100 ms |
 | Move one batch to Trash | 500 ms | 250 ms |
-| Permanently delete one image | 500 ms | 250 ms |
+| Permanently delete one image | 500 ms | 125 ms |
 
-Both deletion modes share a limit of three active requests per panel. Starts are staggered across the whole queue. Every four successful requests shorten the interval by 20% down to the current minimum.
+Both deletion modes start with up to three active requests. Permanent deletion can grow to eight. Trash stays capped at three. Each mode tracks its own pace. Every four successful requests add one slot up to the cap and shorten the interval between starts by 20% down to the current minimum.
 
-An HTTP 429 pauses the queue. Overlapping rate limits use the longest cooldown and slow the queue once. The extension honors `Retry-After` and waits at least 5 then 10 seconds for up to two retries per rejected request. It resumes with one active request and doubles the interval. A long server cooldown can also raise the minimum interval based on recent starts. Every four successes restore one concurrency slot, up to three.
+An HTTP 429 pauses both modes. Overlapping rate limits use the longest cooldown and slow the queue once. The extension honors `Retry-After` and waits at least 5 then 10 seconds for up to two retries per rejected request. The throttled mode resumes with one active request and doubles its interval. A long server cooldown can also raise the minimum interval based on recent starts.
 
 A wait over 60 seconds or another error stops new requests. Already dispatched requests finish, and the extension keeps their confirmed results. Only HTTP 429 responses trigger automatic retries.
 
