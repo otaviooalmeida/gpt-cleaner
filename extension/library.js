@@ -5,8 +5,8 @@ function libraryClient(report = () => {}) {
   const paceState = () => ({ round: 0, next: 0, streak: 0, starts: [] })
   const reads = { ...paceState(), gap: 150, floor: 100 }
   const writes = {
-    POST: { ...paceState(), size: batchSize, send: trashBatch, limit: 3, max: 5, gap: 500, floor: 250 },
-    DELETE: { ...paceState(), size: 1, send: deleteOne, limit: 3, max: 12, gap: 500, floor: 125 }
+    POST: { ...paceState(), size: batchSize, send: trashBatch, limit: 3, max: 3, gap: 500, floor: 250 },
+    DELETE: { ...paceState(), size: 1, send: deleteOne, limit: 3, max: 12, gap: 400, floor: 125 }
   }
   let cooldown = 0
   let owner
@@ -70,10 +70,18 @@ function libraryClient(report = () => {}) {
       if (response.status === 401 || response.status === 403) throw Error("Check your ChatGPT sign-in and access.")
       if (!response.ok) throw Error(`ChatGPT returned HTTP ${response.status}.`)
       const result = await response.json().catch(() => { throw Error("Unexpected response from ChatGPT.") })
-      if (token && round === pace.round && (!deleting || result?.success === true) && ++pace.streak === 4) {
-        if (deleting) pace.limit = Math.min(pace.max, pace.limit + 1)
-        pace.gap = Math.max(pace.floor, Math.ceil(pace.gap * 0.8))
-        pace.streak = 0
+      if (token && round === pace.round && (!deleting || result?.success === true)) {
+        // Size the initial queue for one start per interval, never during 429 recovery.
+        if (method === "DELETE" && round === 0 && !pace.measured) {
+          const slots = Math.ceil((Date.now() - now) / pace.gap)
+          pace.limit = Math.min(pace.max, Math.max(pace.limit, slots))
+          pace.measured = true
+        }
+        if (++pace.streak === 4) {
+          if (deleting) pace.limit = Math.min(pace.max, pace.limit + 1)
+          pace.gap = Math.max(pace.floor, Math.ceil(pace.gap * 0.8))
+          pace.streak = 0
+        }
       }
       return result
     }

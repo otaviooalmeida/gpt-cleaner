@@ -6,8 +6,8 @@ const source = readFileSync("extension/library.js", "utf8")
 
 function fixture(...responses) {
   const requests = [], waits = [], deletes = []
-  const state = { account: "a" }
   let now = 0
+  const state = { account: "a", advance(ms) { now += ms } }
   const fetch = async (url, options) => {
     assert.equal(url.origin, "https://chatgpt.com")
     assert.equal(options.redirect, "error")
@@ -190,7 +190,7 @@ test("permanent deletion honors pacing and stops on uncertain results without fa
     const run = f.permanent((await f.pages.next()).value)
     assert.equal((await run.next()).value.id, "id-0")
     await assert.rejects(run.next())
-    assert.deepEqual(f.deletes.map(d => d.now), [0, 12000, 13000])
+    assert.deepEqual(f.deletes.map(d => d.now), [0, 12000, 12800])
     assert.deepEqual(f.deletes.map(d => d.url.pathname.split("/").pop()), ["id-0", "id-0", "id-1"])
     assert.equal(f.deletes[0].url.searchParams.has("parent_directory_id"), false)
   }
@@ -259,11 +259,11 @@ test("honors Retry-After seconds and HTTP dates, then resumes at a lower rate", 
 })
 
 test("the learned interval includes the 429 round trip for seconds and HTTP dates", async () => {
-  for (const [header, reset] of [["8", 10100], [new Date(10000).toUTCString(), 10000]]) {
+  for (const [header, reset] of [["8", 9700], [new Date(10000).toUTCString(), 10000]]) {
     const f = fixture(listing(6), ...Array(4).fill({ success: true }), () => limited(header),
       { success: true }, { success: true })
     await Array.fromAsync(f.permanent((await f.pages.next()).value))
-    assert.equal(f.deletes[4].now, 2000) // 429 arrives 100 ms later.
+    assert.equal(f.deletes[4].now, 1600) // 429 arrives 100 ms later.
     assert.equal(f.deletes[5].now, reset)
     assert.equal(f.deletes[6].now - reset, reset / 4)
   }
@@ -329,6 +329,20 @@ function holdRequests(count = 3) {
   return { handlers, started: started.promise, replies }
 }
 
+test("a two-second first permanent response opens five slots at 400 ms intervals", { timeout: 3000 }, async () => {
+  const first = holdRequests(3)
+  const next = holdRequests(3)
+  const f = fixture(listing(7), ...first.handlers, ...next.handlers, { success: true })
+  const result = Array.fromAsync(f.permanent((await f.pages.next()).value))
+  await first.started
+  f.state.advance(1100) // Three starts at 0, 400 and 800 ms plus 100 ms simulated latency.
+  first.replies[0].resolve(Response.json({ success: true }))
+  await next.started
+  assert.deepEqual(f.deletes.map(d => d.now), [0, 400, 800, 2000, 2400, 2800])
+  for (const reply of [...first.replies.slice(1), ...next.replies]) reply.resolve(Response.json({ success: true }))
+  assert.equal((await result).length, 7)
+})
+
 test("starts with three concurrent writes, drains after Stop and preserves out-of-order results", async () => {
   const { handlers, started, replies } = holdRequests()
   const f = fixture(listing(5), ...handlers)
@@ -345,7 +359,7 @@ test("starts with three concurrent writes, drains after Stop and preserves out-o
     for await (const row of run) remaining.push(row.id)
   }, { name: "AbortError" })
   assert.deepEqual(remaining.sort(), ["id-0", "id-1"])
-  assert.deepEqual(f.deletes.map(d => d.now), [0, 500, 1000])
+  assert.deepEqual(f.deletes.map(d => d.now), [0, 400, 800])
 })
 
 test("a failed batch blocks new work while concurrent successes still count", async () => {
@@ -374,13 +388,13 @@ test("concurrent 429s share the longest cooldown, halve the rate once and retry 
   replies[1].resolve(limited("5"))
   replies[2].resolve(Response.json({ success: true }))
   assert.equal(new Set((await result).map(row => row.id)).size, 4)
-  assert.deepEqual(f.deletes.map(d => d.now), [0, 500, 1000, 13100, 14100, 15100])
+  assert.deepEqual(f.deletes.map(d => d.now), [0, 400, 800, 12900, 13700, 14500])
   assert.deepEqual(f.deletes.map(d => d.url.searchParams.get("file_id")),
     ["file-0", "file-1", "file-2", "file-0", "file-1", "file-3"])
 })
 
-for (const [mode, cap, size, gap] of [["permanent", 12, 1, 125], ["trash", 5, 25, 250]]) {
-  test(`${mode} grows to ${cap} slots and a 429 resets it to one`, { timeout: 3000 }, async () => {
+for (const [mode, cap, size, gap] of [["permanent", 12, 1, 125], ["trash", 3, 25, 250]]) {
+  test(`${mode} caps concurrency at ${cap} slots and a 429 resets it to one`, { timeout: 3000 }, async () => {
     const ok = (_, batch) => batch ? success(0, batch) : Response.json({ success: true })
     const burst = holdRequests(cap)
     const retry = holdRequests(1)
