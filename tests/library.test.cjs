@@ -7,7 +7,7 @@ const source = readFileSync("extension/library.js", "utf8")
 function fixture(...responses) {
   const requests = [], waits = [], deletes = []
   let now = 0
-  const state = { account: "a", advance(ms) { now += ms } }
+  const state = { account: "a" }
   const fetch = async (url, options) => {
     assert.equal(url.origin, "https://chatgpt.com")
     assert.equal(options.redirect, "error")
@@ -329,21 +329,18 @@ function holdRequests(count = 3) {
   return { handlers, started: started.promise, replies }
 }
 
-test("a two-second first permanent response opens five slots at 400 ms intervals", { timeout: 3000 }, async () => {
-  const first = holdRequests(3)
-  const next = holdRequests(3)
-  const f = fixture(listing(7), ...first.handlers, ...next.handlers, { success: true })
+test("permanent deletion starts up to 16 requests at 400 ms intervals before any response", { timeout: 3000 }, async () => {
+  const { handlers, started, replies } = holdRequests(16)
+  const f = fixture(listing(17), ...handlers, { success: true })
   const result = Array.fromAsync(f.permanent((await f.pages.next()).value))
-  await first.started
-  f.state.advance(1100) // Three starts at 0, 400 and 800 ms plus 100 ms simulated latency.
-  first.replies[0].resolve(Response.json({ success: true }))
-  await next.started
-  assert.deepEqual(f.deletes.map(d => d.now), [0, 400, 800, 2000, 2400, 2800])
-  for (const reply of [...first.replies.slice(1), ...next.replies]) reply.resolve(Response.json({ success: true }))
-  assert.equal((await result).length, 7)
+  await started
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(f.deletes.map(d => d.now), Array.from({ length: 16 }, (_, i) => i * 400))
+  for (const reply of replies) reply.resolve(Response.json({ success: true }))
+  assert.equal((await result).length, 17)
 })
 
-test("starts with three concurrent writes, drains after Stop and preserves out-of-order results", async () => {
+test("drains in-flight writes after Stop and preserves out-of-order results", async () => {
   const { handlers, started, replies } = holdRequests()
   const f = fixture(listing(5), ...handlers)
   const run = f.permanent((await f.pages.next()).value)
@@ -393,28 +390,30 @@ test("concurrent 429s share the longest cooldown, halve the rate once and retry 
     ["file-0", "file-1", "file-2", "file-0", "file-1", "file-3"])
 })
 
-test("permanent concurrency backs off on flat throughput and probes again after a stable window", () => {
+test("permanent concurrency steps down on falling throughput and only keeps useful increases", () => {
   let now = 0
   const tune = runInNewContext(source + "\n;tunePermanent", { Date: { now: () => now } })
-  const pace = { limit: 3, max: 16, gap: 400, round: 0 }
-  tune(pace, now)
+  const pace = { limit: 16, max: 16, round: 0 }
+  tune(pace)
   function confirm(count, interval) {
     for (let i = 0; i < count; i++) {
       now += interval
-      tune(pace, now - 100)
+      tune(pace)
     }
     return pace.limit
   }
-  assert.equal(confirm(4, 400), 5) // Baseline of 2.5 images/s.
-  assert.equal(confirm(5, 250), 7) // Improved to 4 images/s.
-  assert.equal(confirm(7, 250), 5) // The extra slots didn't help.
-  assert.equal(confirm(5, 350), 5) // Don't penalize the smaller queue.
-  assert.equal(confirm(5, 350), 7)
-  assert.equal(confirm(7, 100), 7) // Ignore short bursts.
-  pace.sample = null
-  tune(pace, now - 6800)
+  assert.equal(confirm(32, 125), 16) // Baseline of 8 images/s.
+  assert.equal(confirm(16, 150), 16) // A short dip followed by recovery.
   assert.equal(confirm(16, 125), 16)
-  assert.equal(confirm(16, 150), 15) // Throughput fell at the cap.
+  assert.equal(confirm(32, 200), 14)
+  assert.equal(confirm(28, 160), 12) // Fewer slots helped, so try fewer again.
+  assert.equal(confirm(24, 200), 14) // Restore the slots when that hurts.
+  assert.equal(confirm(28, 160), 16)
+  assert.equal(confirm(32, 160), 14) // The extra slots didn't help.
+  assert.equal(confirm(28, 160), 14)
+  assert.equal(confirm(28, 200), 12) // Further slowdown below the cap.
+  assert.equal(confirm(24, 200), 12)
+  assert.equal(confirm(24, 200), 14) // Retry after a stable window.
   pace.round++
   pace.limit = 1
   assert.equal(confirm(4, 800), 1) // Fresh baseline after a 429.
@@ -428,11 +427,7 @@ for (const [mode, cap, size, gap] of [["permanent", 16, 1, 125], ["trash", 3, 25
     const retry = holdRequests(1)
     const warmup = 50
     const count = (warmup + cap + 2) * size
-    const initialResponse = (now, batch) => {
-      if (mode === "permanent") f.state.advance(6800) // Slow first response sizes the queue at the cap.
-      return ok(now, batch)
-    }
-    const f = fixture(listing(count), initialResponse, ...Array(warmup - 1).fill(ok), ...burst.handlers, ...retry.handlers, ok, ok)
+    const f = fixture(listing(count), ...Array(warmup).fill(ok), ...burst.handlers, ...retry.handlers, ok, ok)
     const result = Array.fromAsync(f[mode]((await f.pages.next()).value))
     await burst.started
     await new Promise(resolve => setTimeout(resolve, 10))

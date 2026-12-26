@@ -6,7 +6,7 @@ function libraryClient(report = () => {}) {
   const reads = { ...paceState(), gap: 150, floor: 100 }
   const writes = {
     POST: { ...paceState(), size: batchSize, send: trashBatch, limit: 3, max: 3, gap: 500, floor: 250 },
-    DELETE: { ...paceState(), size: 1, send: deleteOne, limit: 3, max: 16, gap: 400, floor: 125 }
+    DELETE: { ...paceState(), size: 1, send: deleteOne, limit: 16, max: 16, gap: 400, floor: 125 }
   }
   let cooldown = 0
   let owner
@@ -71,7 +71,7 @@ function libraryClient(report = () => {}) {
       if (!response.ok) throw Error(`ChatGPT returned HTTP ${response.status}.`)
       const result = await response.json().catch(() => { throw Error("Unexpected response from ChatGPT.") })
       if (token && round === pace.round && (!deleting || result?.success === true)) {
-        if (method === "DELETE") tunePermanent(pace, now)
+        if (method === "DELETE") tunePermanent(pace)
         if (++pace.streak === 4) {
           if (method === "POST") pace.limit = Math.min(pace.max, pace.limit + 1)
           pace.gap = Math.max(pace.floor, Math.ceil(pace.gap * 0.8))
@@ -147,7 +147,7 @@ function libraryClient(report = () => {}) {
 
   async function* deletePermanently(images, signal, onBatch = () => {}) {
     const token = await authorize(images, signal)
-    writes.DELETE.limit = Math.min(3, writes.DELETE.limit)
+    if (!writes.DELETE.round) writes.DELETE.limit = writes.DELETE.max
     writes.DELETE.sample = null
     const total = Math.ceil(images.length / batchSize)
     // Count progress in groups of 25 without draining the queue between groups.
@@ -240,28 +240,28 @@ function libraryClient(report = () => {}) {
   return { pages, trash, deletePermanently }
 }
 
-function tunePermanent(pace, started) {
+function tunePermanent(pace) {
   const now = Date.now()
   const { limit, round } = pace
   const sample = pace.sample
   if (sample?.round !== round) {
-    // Size the initial queue from latency, but never jump ahead after a 429.
-    if (!round) pace.limit = Math.min(pace.max, Math.max(limit, Math.ceil((now - started) / pace.gap)))
-    pace.sample = { round, since: now, count: 0, limit: pace.limit, rate: 0 }
+    pace.sample = { round, since: now, count: 0, limit, rate: 0 }
     return
   }
 
-  // Compare at least a full queue of confirmations and smooth short bursts.
+  // Allow two queues of confirmations so uneven response times don't trigger repeated cuts.
   const elapsed = now - sample.since
-  if (++sample.count < Math.max(4, limit) || elapsed < 1000) return
+  if (++sample.count < Math.max(4, limit * 2) || elapsed < 1000) return
   const rate = sample.count * 1000 / elapsed
   const stalled = limit > sample.limit && rate < sample.rate * 1.03
+  const slowed = limit === sample.limit && rate < sample.rate * 0.9
+  const reductionHelped = limit < sample.limit && rate > sample.rate * 1.1
   if (stalled) {
     pace.limit = sample.limit
-  } else if (limit === pace.max && rate < sample.rate * 0.9) {
-    pace.limit--
-  } else if (limit >= sample.limit) {
-    // Hold for one window after backing off. Recover more slowly after a 429.
+  } else if (slowed || reductionHelped) {
+    pace.limit = Math.max(1, limit - 2)
+  } else if (limit >= sample.limit || rate < sample.rate * 0.95) {
+    // Try more slots if the smaller queue hurt throughput. Recover slowly after a 429.
     pace.limit = Math.min(pace.max, limit + (round ? 1 : 2))
   }
   pace.sample = { round, since: now, count: 0, limit, rate }

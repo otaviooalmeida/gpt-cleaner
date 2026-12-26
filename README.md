@@ -31,9 +31,9 @@ The panel reports average pages or confirmed images per second. These are local 
 | Move one batch to Trash | 500 ms | 250 ms |
 | Permanently delete one image | 400 ms | 125 ms |
 
-Both modes start with up to three active requests. Trash stays capped at three. Permanent deletion initially targets 2.5 starts per second and uses the first successful response time to size the queue, up to 16 concurrent requests. The displayed average includes startup time and counts only confirmed images, so it can start lower.
+Trash stays capped at three active requests. Permanent deletion starts with 16 slots and spaces requests 400 ms apart. The displayed average includes startup time and counts only confirmed images, so it can initially be lower than 2.5 images per second.
 
-Permanent deletion measures confirmed images per second over at least one second and a full queue of responses (minimum four). It tries up to two extra slots at a time (one after a 429) and keeps them if throughput improves by at least 3%. At the cap, a drop of more than 10% also removes one slot. After backing off, it holds the smaller queue for one measurement before trying again.
+Permanent deletion measures confirmed images per second over at least one second and twice the current slot count (minimum four confirmations). If throughput drops by more than 10% at the same concurrency, it removes two slots. If that improves throughput by more than 10%, it tries another reduction. If throughput falls by more than 5% after a cut, it tries adding slots back. Otherwise it holds the smaller queue for one measurement before testing an increase. It keeps extra slots only if they improve throughput by at least 3%.
 
 Each mode tracks its own pace. Every four successful requests shorten the interval between starts by 20% down to the current minimum. Trash also recovers one slot at a time after throttling.
 
