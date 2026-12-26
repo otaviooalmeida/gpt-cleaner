@@ -19,7 +19,7 @@ A Chrome extension that previews ChatGPT Library images by timestamp and lets yo
 
 Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. **Stop** cancels queued requests and retries. Up to three requests already in flight can still finish, covering up to 75 images for Trash or 3 for permanent deletion. The panel counts confirmed results as they arrive.
 
-Trash uses [batches of up to 25 images](https://gist.github.com/ElektroStudios/26c7997f9583a07a45845c74861ec3c2). Permanent deletion uses ChatGPT's per-file `DELETE` request with `soft_delete=false`, one image per request. Direct deletion of active files has only been tested with mock responses. If ChatGPT rejects it, GPT Cleaner stops without moving the image to Trash.
+Trash sends [up to 25 images per request](https://gist.github.com/ElektroStudios/26c7997f9583a07a45845c74861ec3c2). Permanent deletion groups images locally in batches of 25. The panel shows the current batch and the total number of confirmed images. Each batch finishes, including retries, before the next starts. ChatGPT still receives one `DELETE` request with `soft_delete=false` per image. Direct deletion of active files has only been tested with mock responses. If ChatGPT rejects it, GPT Cleaner stops without moving the image to Trash.
 
 ChatGPT can [report individual failures even on HTTP 200](https://community.openai.com/t/unable-to-delete-a-specific-file-from-space-delete-batch-returns-409/1411257). GPT Cleaner counts only images confirmed by Library ID. If a batch is incomplete or ambiguous, it stops without replaying the batch. Refresh the Library before trying again.
 

@@ -79,11 +79,12 @@
   let images = []
   let scan, progress, complete, targets = []
   let started, throttles, pausedUntil
+  let batchProgress = ""
   const api = libraryClient((wait, requests) => {
     if (scan?.signal.aborted) return
     pausedUntil = Date.now() + wait
     throttles = requests ? `HTTP 429 after ${requests} recent attempt${requests === 1 ? "" : "s"}` : "Session rate limited"
-    status.textContent = `${throttles} · waiting ${Math.ceil(wait / 1000)}s`
+    status.textContent = `${batchProgress}${throttles} · waiting ${Math.ceil(wait / 1000)}s`
   })
 
   function rate(count, label) {
@@ -228,20 +229,28 @@
     action.textContent = "Stop"
     const remove = forever ? api.deletePermanently : api.trash
     const verb = forever ? "Permanently deleted" : "Moved"
-    status.textContent = `${verb} 0 of ${batch.length}…`
     const removed = new Set()
+    const update = () => {
+      status.textContent = `${batchProgress}${verb} ${removed.size} of ${batch.length}` + rate(removed.size, "images")
+    }
+    update()
     try {
-      for await (const image of remove(batch, signal)) {
+      const run = remove(batch, signal, (current, total) => {
+        batchProgress = `Batch ${current} of ${total} · `
+        update()
+      })
+      for await (const image of run) {
         removed.add(image.id)
-        if (!signal.aborted) status.textContent = `${verb} ${removed.size} of ${batch.length}` + rate(removed.size, "images")
+        if (!signal.aborted) update()
       }
       progress = `${verb} ${removed.size}` + (forever ? "" : " to Trash") + rate(removed.size, "images")
     } catch (error) {
       const stopped = error === signal.reason
       complete = stopped
-      progress = `${removed.size} of ${batch.length} confirmed. ` +
+      progress = `${batchProgress}${removed.size} of ${batch.length} confirmed. ` +
         (stopped ? "Stopped." : `${error.message} Refresh to verify.`) + rate(removed.size, "images")
     } finally {
+      batchProgress = ""
       scan = null
       age.disabled = from.disabled = through.disabled = clear.disabled = more.disabled = false
       action.textContent = "Refresh"

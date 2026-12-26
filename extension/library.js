@@ -125,11 +125,31 @@ function libraryClient(report = () => {}) {
     } while (cursor)
   }
 
-  async function* remove(images, signal, size, send) {
+  async function authorize(images, signal) {
     if (!images.length || images.some(image => !image.canDelete)) throw Error("Invalid file selection.")
     const { accessToken, key } = await session(signal)
     if (!key || key !== owner) throw Error("Account changed. Refresh the Library first.")
+    return accessToken
+  }
 
+  async function* trash(images, signal) {
+    const token = await authorize(images, signal)
+    yield* queue(images, signal, token, batchSize, trashBatch)
+  }
+
+  async function* deletePermanently(images, signal, onBatch = () => {}) {
+    const token = await authorize(images, signal)
+    const total = Math.ceil(images.length / batchSize)
+    for (let i = 0; i < total; i++) {
+      signal.throwIfAborted()
+      const batch = images.slice(i * batchSize, (i + 1) * batchSize)
+      onBatch(i + 1, total)
+      // Permanent deletion is per file. Finish this group and its retries first.
+      yield* queue(batch, signal, token, 1, deleteOne)
+    }
+  }
+
+  async function* queue(images, signal, accessToken, size, send) {
     const pending = new Set()
     const retries = []
     let index = 0, failure
@@ -203,11 +223,7 @@ function libraryClient(report = () => {}) {
     }
   }
 
-  return {
-    pages,
-    trash: (images, signal) => remove(images, signal, batchSize, trashBatch),
-    deletePermanently: (images, signal) => remove(images, signal, 1, deleteOne)
-  }
+  return { pages, trash, deletePermanently }
 }
 
 function safeId(id) {

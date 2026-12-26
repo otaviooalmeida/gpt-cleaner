@@ -49,7 +49,7 @@ function fixture(...responses) {
   const controller = new AbortController()
   return { requests, deletes, waits, state, controller, fileTime, inRange,
     pages: api.pages(controller.signal), trash: images => api.trash(images, controller.signal),
-    permanent: images => api.deletePermanently(images, controller.signal) }
+    permanent: (images, onBatch) => api.deletePermanently(images, controller.signal, onBatch) }
 }
 
 const image = { kind: "file", id: "a", name: "same.png", file_id: "file-a", mime_type: "image/png", file_upload_time: 1700000000 }
@@ -137,6 +137,37 @@ test("permanently deletes only selected active files with their exact metadata",
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     file_id: "file-b", file_name: "a&b #1.png", parent_directory_id: "dir", soft_delete: "false"
   })
+})
+
+test("permanent batches finish retries before advancing and report overall progress", async () => {
+  const ok = { success: true }
+  const f = fixture(listing(51), ...Array(24).fill(ok), limited("8"), ...Array(27).fill(ok))
+  const targets = (await f.pages.next()).value
+  const batches = [], ids = []
+  const run = f.permanent(targets, (current, total) => batches.push([current, total, ids.length]))
+  for await (const row of run) ids.push(row.id)
+  assert.deepEqual(batches, [[1, 3, 0], [2, 3, 25], [3, 3, 50]])
+  assert.deepEqual(ids, Array.from(targets, row => row.id))
+  assert.equal(f.deletes.length, 52)
+  assert.equal(f.deletes[24].url.href, f.deletes[25].url.href)
+  assert.equal(f.deletes[25].now - f.deletes[24].now, 8000)
+  assert.ok(f.deletes[26].now - f.deletes[25].now > 500) // Retain the learned interval.
+  assert.equal(f.requests.filter(path => path === "/api/auth/session").length, 2)
+})
+
+test("Stop or a failed last image prevents the next permanent batch", async () => {
+  for (const stop of [true, false]) {
+    const f = fixture(listing(26), ...Array(24).fill({ success: true }), { success: stop })
+    const batches = []
+    const run = f.permanent((await f.pages.next()).value, n => batches.push(n))
+    await assert.rejects(async () => {
+      for await (const row of run) {
+        if (stop && row.id === "id-24") f.controller.abort()
+      }
+    }, stop ? { name: "AbortError" } : /did not confirm/)
+    assert.deepEqual(batches, [1])
+    assert.equal(f.deletes.length, 25)
+  }
 })
 
 test("permanent deletion honors pacing and stops on uncertain results without falling back to Trash", async () => {
