@@ -40,7 +40,10 @@ function fixture(...responses) {
   const { libraryClient, fileTime, inRange } = runInNewContext(source + "\n;({ libraryClient, fileTime, inRange })", {
     fetch, URL, URLSearchParams, AbortSignal, clearTimeout,
     Date: class extends Date { static now() { return now } },
-    setTimeout(fn, delay) { now += delay; queueMicrotask(fn) }
+    setTimeout(fn, delay) {
+      const due = now + delay
+      return setTimeout(() => { now = Math.max(now, due); fn() }, 0)
+    }
   })
   const api = libraryClient(ms => waits.push(ms))
   const controller = new AbortController()
@@ -142,7 +145,7 @@ test("permanent deletion honors pacing and stops on uncertain results without fa
     const run = f.permanent((await f.pages.next()).value)
     assert.equal((await run.next()).value.id, "id-0")
     await assert.rejects(run.next())
-    assert.deepEqual(f.deletes.map(d => d.now), [0, 12000, 14400])
+    assert.deepEqual(f.deletes.map(d => d.now), [0, 12000, 13000])
     assert.deepEqual(f.deletes.map(d => d.url.pathname.split("/").pop()), ["id-0", "id-0", "id-1"])
     assert.equal(f.deletes[0].url.searchParams.has("parent_directory_id"), false)
   }
@@ -206,7 +209,7 @@ test("honors Retry-After seconds and HTTP dates, then resumes at a lower rate", 
     assert.equal((await Array.fromAsync(f.trash(targets))).length, 26)
     assert.deepEqual(f.deletes[0].batch, f.deletes[1].batch)
     assert.deepEqual(f.waits, [12000])
-    assert.deepEqual(f.deletes.map(d => d.now), [0, 12000, 14400])
+    assert.deepEqual(f.deletes.map(d => d.now), [0, 12000, 13000])
   }
 })
 
@@ -239,7 +242,7 @@ test("ramps up without exceeding the configured start rate", async () => {
   const f = fixture(listing(2500), ...Array(100).fill(success))
   await Array.fromAsync(f.trash((await f.pages.next()).value))
   const gaps = f.deletes.slice(1).map((d, i) => d.now - f.deletes[i].now)
-  assert.equal(gaps[0], 1200)
+  assert.equal(gaps[0], 500)
   assert.equal(gaps.at(-1), 250)
   assert.equal(Math.min(...gaps), 250)
   assert.equal(f.deletes.length, 100)
@@ -258,4 +261,64 @@ test("adapts to a simulated 30-per-minute rolling window after one rejection", a
   assert.equal(confirmed.length, 2500)
   assert.equal(f.waits.length, 1)
   assert.ok(f.deletes.at(-1).now < 210000)
+})
+
+function holdThree() {
+  const started = Promise.withResolvers()
+  const replies = Array.from({ length: 3 }, () => Promise.withResolvers())
+  const handlers = replies.map(({ promise }, index) => () => {
+    if (index === 2) started.resolve()
+    return promise
+  })
+  return { handlers, started: started.promise, replies }
+}
+
+test("caps concurrent writes at three, drains after Stop and preserves out-of-order results", async () => {
+  const { handlers, started, replies } = holdThree()
+  const f = fixture(listing(5), ...handlers)
+  const run = f.permanent((await f.pages.next()).value)
+  const first = run.next()
+  await started
+  replies[2].resolve(Response.json({ success: true }))
+  assert.equal((await first).value.id, "id-2")
+  f.controller.abort()
+  replies[0].resolve(Response.json({ success: true }))
+  replies[1].resolve(Response.json({ success: true }))
+  const remaining = []
+  await assert.rejects(async () => {
+    for await (const row of run) remaining.push(row.id)
+  }, { name: "AbortError" })
+  assert.deepEqual(remaining.sort(), ["id-0", "id-1"])
+  assert.deepEqual(f.deletes.map(d => d.now), [0, 500, 1000])
+})
+
+test("a failed batch blocks new work while concurrent successes still count", async () => {
+  const { handlers, started, replies } = holdThree()
+  const f = fixture(listing(100), ...handlers)
+  const run = f.trash((await f.pages.next()).value)
+  const ids = []
+  const result = assert.rejects(async () => {
+    for await (const row of run) ids.push(row.id)
+  }, /full batch/)
+  await started
+  replies[1].resolve(Response.json({ success: false, files: [{ library_file_id: "id-25", success: true }] }))
+  for (const i of [0, 2]) replies[i].resolve(success(0, f.deletes[i].batch))
+  await result
+  assert.equal(f.deletes.length, 3)
+  assert.equal(new Set(ids).size, 51)
+  assert.ok(ids.includes("id-25"))
+})
+
+test("concurrent 429s share the longest cooldown, halve the rate once and retry only rejected IDs", async () => {
+  const { handlers, started, replies } = holdThree()
+  const f = fixture(listing(4), ...handlers, ...Array(3).fill({ success: true }))
+  const result = Array.fromAsync(f.permanent((await f.pages.next()).value))
+  await started
+  replies[0].resolve(limited("12"))
+  replies[1].resolve(limited("5"))
+  replies[2].resolve(Response.json({ success: true }))
+  assert.equal(new Set((await result).map(row => row.id)).size, 4)
+  assert.deepEqual(f.deletes.map(d => d.now), [0, 500, 1000, 13100, 14100, 15100])
+  assert.deepEqual(f.deletes.map(d => d.url.searchParams.get("file_id")),
+    ["file-0", "file-1", "file-2", "file-0", "file-1", "file-3"])
 })

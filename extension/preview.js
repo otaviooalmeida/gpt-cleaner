@@ -78,8 +78,10 @@
   panel.querySelector("nav small").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone + " · inclusive"
   let images = []
   let scan, progress, complete, targets = []
-  let started, throttles
+  let started, throttles, pausedUntil
   const api = libraryClient((wait, requests) => {
+    if (scan?.signal.aborted) return
+    pausedUntil = Date.now() + wait
     throttles = requests ? `HTTP 429 after ${requests} recent attempt${requests === 1 ? "" : "s"}` : "Session rate limited"
     status.textContent = `${throttles} · waiting ${Math.ceil(wait / 1000)}s`
   })
@@ -87,7 +89,9 @@
   function rate(count, label) {
     const seconds = (performance.now() - started) / 1000
     const speed = seconds >= 1 ? ` · ${(count / seconds).toFixed(1)} ${label}/s` : ""
-    return speed + (throttles ? ` · ${throttles}` : "")
+    const waiting = throttles && !scan?.signal.aborted && Date.now() < pausedUntil
+    return speed + (throttles ? ` · ${throttles}` : "") +
+      (waiting ? ` · paused until ${new Date(pausedUntil).toLocaleTimeString()}` : "")
   }
 
   function close() {
@@ -209,7 +213,7 @@
       ? `Local date range: ${from.value || "no lower bound"} through ${through.value || "no upper bound"}`
       : "No date filter. This includes all eligible images, even undated ones."
     const count = `${batch.length} Library image${batch.length === 1 ? "" : "s"}`
-    const details = `${scope}\nThis includes matches beyond the displayed rows.`
+    const details = `${scope}\nThis includes matches beyond the displayed rows. Stop lets active requests finish.`
     if (forever) {
       const phrase = `DELETE ${batch.length}`
       if (prompt(`Permanently delete ${count}?\n\n${details}\nThis skips Trash and cannot be undone.\n\nType ${phrase} to confirm.`) !== phrase) return
@@ -229,7 +233,7 @@
     try {
       for await (const image of remove(batch, signal)) {
         removed.add(image.id)
-        status.textContent = `${verb} ${removed.size} of ${batch.length}` + rate(removed.size, "images")
+        if (!signal.aborted) status.textContent = `${verb} ${removed.size} of ${batch.length}` + rate(removed.size, "images")
       }
       progress = `${verb} ${removed.size}` + (forever ? "" : " to Trash") + rate(removed.size, "images")
     } catch (error) {
@@ -254,7 +258,7 @@
     scan.abort()
     if (from.disabled) {
       action.disabled = true
-      status.textContent = "Stopping after the current request…"
+      status.textContent = "Stopping after active requests finish…"
     }
   }
   age.onchange = () => {

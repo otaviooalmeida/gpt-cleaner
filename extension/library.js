@@ -1,24 +1,33 @@
 // These are client pacing bounds, not published ChatGPT quotas.
 function libraryClient(report = () => {}) {
   const batchSize = 25
-  const reads = { gap: 150, floor: 100, next: 0, streak: 0, starts: [] }
-  const writes = { gap: 1200, floor: 250, next: 0, streak: 0, starts: [] }
+  const maxConcurrent = 3
+  const retryWrite = Symbol()
+  const reads = { round: 0, gap: 150, floor: 100, next: 0, streak: 0, starts: [] }
+  const writes = { round: 0, limit: maxConcurrent, gap: 500, floor: 250, next: 0, streak: 0, starts: [] }
   let cooldown = 0
   let owner
 
-  async function request(path, signal, token, method = "GET", files) {
+  function nextDelay(pace) {
+    const delay = Math.max(cooldown, pace?.next ?? 0) - Date.now()
+    if (delay > 60000) throw Error("Rate limited until " + new Date(cooldown).toLocaleString())
+    return delay
+  }
+
+  async function request(path, signal, token, { method = "GET", files, attempt = 0 } = {}) {
     const deleting = method !== "GET"
     const pace = deleting ? writes : reads
     const headers = token ? { Authorization: "Bearer " + token } : {}
     if (files) headers["Content-Type"] = "application/json"
-    for (let attempt = 0; ; attempt++) {
-      const delay = Math.max(cooldown, token ? pace.next : 0) - Date.now()
-      if (delay > 0) {
-        if (delay > 60000) throw Error("Rate limited until " + new Date(cooldown).toLocaleString())
-        await pause(delay, signal)
+    for (;; attempt++) {
+      // The deletion queue schedules all writes, including retries.
+      if (!deleting) {
+        const delay = nextDelay(token && pace)
+        if (delay > 0) await pause(delay, signal)
       }
       signal.throwIfAborted()
       const now = Date.now()
+      const round = pace.round
       if (token) {
         pace.next = now + pace.gap
         pace.starts = pace.starts.filter(time => time > now - 60000)
@@ -35,22 +44,29 @@ function libraryClient(report = () => {}) {
       if (response.status === 429) {
         const retry = retryAfter(response.headers.get("Retry-After"))
         const wait = Math.max(5000 * 2 ** attempt, retry)
-        cooldown = Date.now() + wait
-        pace.streak = 0
-        // A long server cooldown can indicate a wider window than the current gap.
-        const accepted = pace.starts.length - 1
-        const estimate = accepted >= 4 && retry >= 5000 ? (now - pace.starts[0] + retry) / accepted : 0
-        pace.floor = Math.min(30000, Math.ceil(Math.max(estimate, pace.gap * 1.25)))
-        pace.gap = Math.min(30000, Math.max(pace.floor, pace.gap * 2))
-        report(wait, token ? pace.starts.length : 0)
-        pace.starts = []
+        cooldown = Math.max(cooldown, Date.now() + wait)
+        // Overlapping 429s extend the wait but only cut throughput once per round.
+        if (round === pace.round) {
+          pace.round++
+          pace.streak = 0
+          if (deleting) pace.limit = 1
+          const accepted = pace.starts.filter(time => time < now).length
+          const estimate = accepted >= 4 && retry >= 5000 ? (now - pace.starts[0] + retry) / accepted : 0
+          pace.floor = Math.min(30000, Math.ceil(Math.max(pace.floor, estimate)))
+          pace.gap = Math.min(30000, Math.max(pace.floor, pace.gap * 2))
+          pace.recent = pace.starts.length
+          pace.starts = []
+        }
+        report(cooldown - Date.now(), token ? pace.recent : 0)
         if (attempt >= 2 || wait > 60000) throw Error("Rate limited until " + new Date(cooldown).toLocaleString())
+        if (deleting) throw retryWrite
         continue
       }
       if (response.status === 401 || response.status === 403) throw Error("Check your ChatGPT sign-in and access.")
       if (!response.ok) throw Error(`ChatGPT returned HTTP ${response.status}.`)
       const result = await response.json().catch(() => { throw Error("Unexpected response from ChatGPT.") })
-      if (token && (!deleting || result?.success === true) && ++pace.streak === 4) {
+      if (token && round === pace.round && (!deleting || result?.success === true) && ++pace.streak === 4) {
+        if (deleting) pace.limit = Math.min(maxConcurrent, pace.limit + 1)
         pace.gap = Math.max(pace.floor, Math.ceil(pace.gap * 0.8))
         pace.streak = 0
       }
@@ -109,51 +125,89 @@ function libraryClient(report = () => {}) {
     } while (cursor)
   }
 
-  async function authorize(images, signal) {
+  async function* remove(images, signal, size, send) {
     if (!images.length || images.some(image => !image.canDelete)) throw Error("Invalid file selection.")
     const { accessToken, key } = await session(signal)
     if (!key || key !== owner) throw Error("Account changed. Refresh the Library first.")
-    return accessToken
+
+    const pending = new Set()
+    const retries = []
+    let index = 0, failure
+
+    function launch() {
+      const retry = retries.shift()
+      const batch = retry?.batch ?? images.slice(index, index + size)
+      if (!retry) index += size
+      const attempt = retry?.attempt ?? 0
+      const confirmed = []
+      const job = send(batch, signal, accessToken, confirmed, attempt)
+        .catch(error => {
+          if (error === retryWrite) retries.push({ batch, attempt: attempt + 1 })
+          else failure ??= error
+        })
+        .then(() => ({ job, confirmed }))
+      pending.add(job)
+    }
+
+    for (;;) {
+      let timer, wake
+      if (!failure && !signal.aborted && (retries.length || index < images.length) && pending.size < writes.limit) {
+        const delay = nextDelay(writes)
+        if (delay <= 0) {
+          launch()
+          continue
+        }
+        if (!pending.size) {
+          await pause(delay, signal)
+          continue
+        }
+        // Recheck the queue on the next completion or when another start is due.
+        wake = new Promise(resolve => { timer = setTimeout(resolve, delay) })
+      }
+      if (!pending.size) break
+      const done = await Promise.race(wake ? [...pending, wake] : pending)
+      clearTimeout(timer)
+      if (!done) continue
+      pending.delete(done.job)
+      yield* done.confirmed
+    }
+    if (failure) throw failure
+    signal.throwIfAborted()
   }
 
-  async function* deletePermanently(images, signal) {
-    const token = await authorize(images, signal)
-    for (const image of images) {
-      const query = new URLSearchParams({ file_id: image.fileId, file_name: image.name, soft_delete: "false" })
-      if (image.parentId) query.set("parent_directory_id", image.parentId)
-      const result = await request(`/backend-api/files/library/files/${image.id}?${query}`, signal, token, "DELETE")
-      if (result?.success !== true) throw Error("ChatGPT did not confirm permanent deletion.")
-      yield image
+  async function deleteOne([image], signal, token, confirmed, attempt) {
+    const query = new URLSearchParams({ file_id: image.fileId, file_name: image.name, soft_delete: "false" })
+    if (image.parentId) query.set("parent_directory_id", image.parentId)
+    const result = await request(`/backend-api/files/library/files/${image.id}?${query}`, signal, token, { method: "DELETE", attempt })
+    if (result?.success !== true) throw Error("ChatGPT did not confirm permanent deletion.")
+    confirmed.push(image)
+  }
+
+  async function trashBatch(batch, signal, token, confirmed, attempt) {
+    const files = batch.map(image => ({
+      library_file_id: image.id, file_id: image.fileId,
+      parent_directory_id: image.parentId ?? null, file_name: image.name
+    }))
+    const result = await request("/backend-api/files/library/files/delete-batch", signal, token, { method: "POST", files, attempt })
+    // HTTP 200 can include per-file failures. Keep confirmed progress before stopping.
+    const rows = Array.isArray(result?.files) ? result.files : []
+    for (const image of batch) {
+      const matches = rows.filter(row => row?.library_file_id === image.id)
+      if (matches.length !== 1 || matches[0].success !== true) continue
+      const code = matches[0].status_code
+      if (code != null && !(code >= 200 && code < 300)) continue
+      confirmed.push(image)
+    }
+    if (result?.success !== true || confirmed.length !== batch.length || rows.length !== batch.length) {
+      throw Error("ChatGPT did not confirm the full batch.")
     }
   }
 
-  async function* trash(images, signal) {
-    const accessToken = await authorize(images, signal)
-    for (let i = 0; i < images.length; i += batchSize) {
-      const batch = images.slice(i, i + batchSize)
-      const files = batch.map(image => ({
-        library_file_id: image.id, file_id: image.fileId,
-        parent_directory_id: image.parentId ?? null, file_name: image.name
-      }))
-      const result = await request("/backend-api/files/library/files/delete-batch", signal, accessToken, "POST", files)
-      // HTTP 200 can include per-file failures. Keep confirmed progress before stopping.
-      const rows = Array.isArray(result?.files) ? result.files : []
-      let confirmed = 0
-      for (const image of batch) {
-        const matches = rows.filter(row => row?.library_file_id === image.id)
-        if (matches.length !== 1 || matches[0].success !== true) continue
-        const code = matches[0].status_code
-        if (code != null && !(code >= 200 && code < 300)) continue
-        confirmed++
-        yield image
-      }
-      if (result?.success !== true || confirmed !== batch.length || rows.length !== batch.length) {
-        throw Error("ChatGPT did not confirm the full batch.")
-      }
-    }
+  return {
+    pages,
+    trash: (images, signal) => remove(images, signal, batchSize, trashBatch),
+    deletePermanently: (images, signal) => remove(images, signal, 1, deleteOne)
   }
-
-  return { pages, trash, deletePermanently }
 }
 
 function safeId(id) {

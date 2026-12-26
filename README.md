@@ -17,9 +17,9 @@ A Chrome extension that previews ChatGPT Library images by timestamp and lets yo
 
 ## Deletion and throughput
 
-Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. **Stop** lets the current request finish and prevents the next one from starting.
+Deletion requires a complete scan and a matching signed-in account at confirmation. Files marked shared or missing required identifiers stay preview-only. **Stop** cancels queued requests and retries. Up to three requests already in flight can still finish, covering up to 75 images for Trash or 3 for permanent deletion. The panel counts confirmed results as they arrive.
 
-Trash uses [batches of up to 25 images](https://gist.github.com/ElektroStudios/26c7997f9583a07a45845c74861ec3c2). Permanent deletion uses ChatGPT's per-file `DELETE` request with `soft_delete=false`, one image at a time. Direct deletion of active files has only been tested with mock responses. If ChatGPT rejects it, GPT Cleaner stops without moving the image to Trash.
+Trash uses [batches of up to 25 images](https://gist.github.com/ElektroStudios/26c7997f9583a07a45845c74861ec3c2). Permanent deletion uses ChatGPT's per-file `DELETE` request with `soft_delete=false`, one image per request. Direct deletion of active files has only been tested with mock responses. If ChatGPT rejects it, GPT Cleaner stops without moving the image to Trash.
 
 ChatGPT can [report individual failures even on HTTP 200](https://community.openai.com/t/unable-to-delete-a-specific-file-from-space-delete-batch-returns-409/1411257). GPT Cleaner counts only images confirmed by Library ID. If a batch is incomplete or ambiguous, it stops without replaying the batch. Refresh the Library before trying again.
 
@@ -28,10 +28,14 @@ The panel reports average pages or confirmed images per second. These are local 
 | Operation | Starting interval | Fastest interval |
 | --- | ---: | ---: |
 | List Library pages | 150 ms | 100 ms |
-| Move one batch to Trash | 1,200 ms | 250 ms |
-| Permanently delete one image | 1,200 ms | 250 ms |
+| Move one batch to Trash | 500 ms | 250 ms |
+| Permanently delete one image | 500 ms | 250 ms |
 
-Intervals are measured between request starts. Every four successes, the interval shrinks by 20% down to the current minimum. A 429 raises that minimum, slows the queue and displays the number of recent attempts. The extension honors `Retry-After` and waits at least 5 then 10 seconds for up to two retries. A wait over 60 seconds stops the run. Other errors stop immediately without automatic replay.
+Both deletion modes share a limit of three active requests per panel. Starts are staggered across the whole queue. Every four successful requests shorten the interval by 20% down to the current minimum.
+
+An HTTP 429 pauses the queue. Overlapping rate limits use the longest cooldown and slow the queue once. The extension honors `Retry-After` and waits at least 5 then 10 seconds for up to two retries per rejected request. It resumes with one active request and doubles the interval. A long server cooldown can also raise the minimum interval based on recent starts. Every four successes restore one concurrency slot, up to three.
+
+A wait over 60 seconds or another error stops new requests. Already dispatched requests finish, and the extension keeps their confirmed results. Only HTTP 429 responses trigger automatic retries.
 
 ## Scope and limitations
 
