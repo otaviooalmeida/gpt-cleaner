@@ -139,7 +139,7 @@ test("permanently deletes only selected active files with their exact metadata",
   })
 })
 
-test("permanent batches finish retries before advancing and report overall progress", async () => {
+test("permanent progress counts confirmed images once across retries", async () => {
   const ok = { success: true }
   const f = fixture(listing(51), ...Array(24).fill(ok), limited("8"), ...Array(27).fill(ok))
   const targets = (await f.pages.next()).value
@@ -155,7 +155,21 @@ test("permanent batches finish retries before advancing and report overall progr
   assert.equal(f.requests.filter(path => path === "/api/auth/session").length, 2)
 })
 
-test("Stop or a failed last image prevents the next permanent batch", async () => {
+test("permanent deletion fills free slots across progress boundaries", { timeout: 2000 }, async () => {
+  const slow = Promise.withResolvers()
+  const f = fixture(listing(26), ...Array(24).fill({ success: true }), () => slow.promise, { success: true })
+  const batches = [], ids = []
+  const run = f.permanent((await f.pages.next()).value, n => batches.push([n, ids.length]))
+  for await (const row of run) {
+    ids.push(row.id)
+    if (row.id === "id-25") slow.resolve(Response.json({ success: true }))
+  }
+  assert.deepEqual(ids.slice(-2), ["id-25", "id-24"])
+  assert.deepEqual(batches, [[1, 0], [2, 25]])
+  assert.equal(new Set(ids).size, 26)
+})
+
+test("Stop or an immediate failure at a progress boundary prevents new starts", async () => {
   for (const stop of [true, false]) {
     const f = fixture(listing(26), ...Array(24).fill({ success: true }), { success: stop })
     const batches = []
@@ -241,6 +255,17 @@ test("honors Retry-After seconds and HTTP dates, then resumes at a lower rate", 
     assert.deepEqual(f.deletes[0].batch, f.deletes[1].batch)
     assert.deepEqual(f.waits, [12000])
     assert.deepEqual(f.deletes.map(d => d.now), [0, 12000, 13000])
+  }
+})
+
+test("the learned interval includes the 429 round trip for seconds and HTTP dates", async () => {
+  for (const [header, reset] of [["8", 10100], [new Date(10000).toUTCString(), 10000]]) {
+    const f = fixture(listing(6), ...Array(4).fill({ success: true }), () => limited(header),
+      { success: true }, { success: true })
+    await Array.fromAsync(f.permanent((await f.pages.next()).value))
+    assert.equal(f.deletes[4].now, 2000) // 429 arrives 100 ms later.
+    assert.equal(f.deletes[5].now, reset)
+    assert.equal(f.deletes[6].now - reset, reset / 4)
   }
 })
 

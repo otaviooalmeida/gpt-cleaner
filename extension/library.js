@@ -45,22 +45,24 @@ function libraryClient(report = () => {}) {
         signal: deleting ? timeout : AbortSignal.any([signal, timeout])
       })
       if (response.status === 429) {
-        const retry = retryAfter(response.headers.get("Retry-After"))
+        const received = Date.now()
+        const retry = retryAfter(response.headers.get("Retry-After"), received)
         const wait = Math.max(5000 * 2 ** attempt, retry)
-        cooldown = Math.max(cooldown, Date.now() + wait)
+        cooldown = Math.max(cooldown, received + wait)
         // Overlapping 429s extend the wait but only cut throughput once per round.
         if (round === pace.round) {
           pace.round++
           pace.streak = 0
           if (deleting) pace.limit = 1
           const accepted = pace.starts.filter(time => time < now).length
-          const estimate = accepted >= 4 && retry >= 5000 ? (now - pace.starts[0] + retry) / accepted : 0
+          // Measure through the server reset time, including the 429 round trip.
+          const estimate = accepted >= 4 && retry >= 5000 ? (received + retry - pace.starts[0]) / accepted : 0
           pace.floor = Math.min(30000, Math.ceil(Math.max(pace.floor, estimate)))
           pace.gap = Math.min(30000, Math.max(pace.floor, pace.gap * 2))
           pace.recent = pace.starts.length
           pace.starts = []
         }
-        report(cooldown - Date.now(), token ? pace.recent : 0)
+        report(cooldown - received, token ? pace.recent : 0)
         if (attempt >= 2 || wait > 60000) throw Error("Rate limited until " + new Date(cooldown).toLocaleString())
         if (deleting) throw retryWrite
         continue
@@ -143,12 +145,15 @@ function libraryClient(report = () => {}) {
   async function* deletePermanently(images, signal, onBatch = () => {}) {
     const token = await authorize(images, signal)
     const total = Math.ceil(images.length / batchSize)
-    for (let i = 0; i < total; i++) {
-      signal.throwIfAborted()
-      const batch = images.slice(i * batchSize, (i + 1) * batchSize)
-      onBatch(i + 1, total)
-      // Permanent deletion is per file. Finish this group and its retries first.
-      yield* queue(batch, signal, token, writes.DELETE)
+    // Count progress in groups of 25 without draining the queue between groups.
+    let confirmed = 0
+    onBatch(1, total)
+    for await (const image of queue(images, signal, token, writes.DELETE)) {
+      yield image
+      confirmed++
+      if (!signal.aborted && confirmed < images.length && confirmed % batchSize === 0) {
+        onBatch(confirmed / batchSize + 1, total)
+      }
     }
   }
 
@@ -234,8 +239,8 @@ function safeId(id) {
   return typeof id === "string" && /^[\w-]+$/.test(id)
 }
 
-function retryAfter(header) {
-  const ms = /^\d+(\.\d+)?$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now()
+function retryAfter(header, received) {
+  const ms = /^\d+(\.\d+)?$/.test(header) ? Number(header) * 1000 : Date.parse(header) - received
   return Number.isFinite(ms) ? Math.max(0, ms) : 0
 }
 
