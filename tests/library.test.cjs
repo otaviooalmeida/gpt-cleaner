@@ -379,22 +379,28 @@ test("concurrent 429s share the longest cooldown, halve the rate once and retry 
     ["file-0", "file-1", "file-2", "file-0", "file-1", "file-3"])
 })
 
-test("permanent deletion grows to eight slots and a 429 resets it to one", { timeout: 3000 }, async () => {
-  const ok = { success: true }
-  const burst = holdRequests(8)
-  const retry = holdRequests(1)
-  const f = fixture(listing(60), ...Array(50).fill(ok), ...burst.handlers, ...retry.handlers, ok, ok)
-  const result = Array.fromAsync(f.permanent((await f.pages.next()).value))
-  await burst.started
-  await new Promise(resolve => setTimeout(resolve, 10))
-  assert.equal(f.deletes.length, 58)
-  assert.equal(f.deletes[57].now - f.deletes[56].now, 125)
-  burst.replies[0].resolve(limited("5"))
-  for (const reply of burst.replies.slice(1)) reply.resolve(Response.json(ok))
-  await retry.started
-  await new Promise(resolve => setTimeout(resolve, 10))
-  assert.equal(f.deletes.length, 59)
-  assert.equal(f.deletes[58].url.href, f.deletes[50].url.href)
-  retry.replies[0].resolve(Response.json(ok))
-  assert.equal(new Set((await result).map(row => row.id)).size, 60)
-})
+for (const [mode, cap, size, gap] of [["permanent", 12, 1, 125], ["trash", 5, 25, 250]]) {
+  test(`${mode} grows to ${cap} slots and a 429 resets it to one`, { timeout: 3000 }, async () => {
+    const ok = (_, batch) => batch ? success(0, batch) : Response.json({ success: true })
+    const burst = holdRequests(cap)
+    const retry = holdRequests(1)
+    const warmup = 50
+    const count = (warmup + cap + 2) * size
+    const f = fixture(listing(count), ...Array(warmup).fill(ok), ...burst.handlers, ...retry.handlers, ok, ok)
+    const result = Array.fromAsync(f[mode]((await f.pages.next()).value))
+    await burst.started
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(f.deletes.length, warmup + cap)
+    assert.equal(f.deletes.at(-1).now - f.deletes.at(-2).now, gap)
+    burst.replies[0].resolve(limited("5"))
+    for (let i = 1; i < cap; i++) burst.replies[i].resolve(ok(0, f.deletes[warmup + i].batch))
+    await retry.started
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(f.deletes.length, warmup + cap + 1)
+    const first = f.deletes[warmup]
+    const last = f.deletes.at(-1)
+    assert.deepEqual(last.batch ?? last.url.href, first.batch ?? first.url.href)
+    retry.replies[0].resolve(ok(0, last.batch))
+    assert.equal(new Set((await result).map(row => row.id)).size, count)
+  })
+}

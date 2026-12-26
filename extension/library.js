@@ -5,8 +5,8 @@ function libraryClient(report = () => {}) {
   const paceState = () => ({ round: 0, next: 0, streak: 0, starts: [] })
   const reads = { ...paceState(), gap: 150, floor: 100 }
   const writes = {
-    POST: { ...paceState(), size: batchSize, send: trashBatch, limit: 3, max: 3, gap: 500, floor: 250 },
-    DELETE: { ...paceState(), size: 1, send: deleteOne, limit: 3, max: 8, gap: 500, floor: 125 }
+    POST: { ...paceState(), size: batchSize, send: trashBatch, limit: 3, max: 5, gap: 500, floor: 250 },
+    DELETE: { ...paceState(), size: 1, send: deleteOne, limit: 3, max: 12, gap: 500, floor: 125 }
   }
   let cooldown = 0
   let owner
