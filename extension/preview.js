@@ -30,7 +30,7 @@
       article { padding: 10px 16px; overflow-wrap: anywhere; }
       article + article { border-top: 1px solid #8883; }
       img { object-fit: contain; border-radius: 6px; background: #8881; flex: none; }
-      output { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      footer div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
       footer button { background: #087866; color: white; border: 0; padding: 8px 14px; }
       footer button:hover { background: #065e50; }
       #trash, #permanent { margin: 0 16px 10px; padding: 9px; font-weight: 600; }
@@ -75,7 +75,7 @@
         <nav><button id="cancel">Cancel</button><button id="accept"></button></nav>
       </div>
       <div id="list"></div>
-      <footer><output aria-live="polite"></output><button>Stop</button></footer>
+      <footer><div><output aria-live="polite"></output><small id="slots"></small></div><button>Stop</button></footer>
       <button id="trash" hidden></button>
       <button id="permanent" hidden></button>
     </section>`
@@ -85,6 +85,7 @@
   const [from, through] = panel.querySelectorAll("input")
   const list = panel.querySelector("#list")
   const status = panel.querySelector("output")
+  const slots = panel.querySelector("#slots")
   const action = panel.querySelector("footer button")
   const trash = panel.querySelector("#trash")
   const permanent = panel.querySelector("#permanent")
@@ -102,6 +103,8 @@
     pausedUntil = Date.now() + wait
     throttles = requests ? `HTTP 429 after ${requests} recent attempt${requests === 1 ? "" : "s"}` : "Session rate limited"
     status.textContent = `${batchProgress}${throttles} · waiting ${Math.ceil(wait / 1000)}s`
+  }, (active, max, limit) => {
+    slots.textContent = `${active}/${max} slots active · Current limit ${limit}`
   })
 
   function rate(count, label) {
@@ -291,6 +294,7 @@
         (stopped ? "Stopped." : `${error.message} Refresh to verify.`) + rate(removed.size, "images")
     } finally {
       batchProgress = ""
+      slots.textContent = ""
       scan = null
       age.disabled = from.disabled = through.disabled = clear.disabled = more.disabled = false
       action.textContent = "Refresh"

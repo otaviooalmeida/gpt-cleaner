@@ -1,12 +1,12 @@
 // These are client pacing bounds, not published ChatGPT quotas.
-function libraryClient(report = () => {}) {
+function libraryClient(report = () => {}, onSlots = () => {}) {
   const batchSize = 25
   const retryWrite = Symbol()
   const paceState = () => ({ round: 0, next: 0, streak: 0, starts: [] })
   const reads = { ...paceState(), gap: 150, floor: 100 }
   const writes = {
     POST: { ...paceState(), size: batchSize, send: trashBatch, limit: 3, max: 3, gap: 500, floor: 250 },
-    DELETE: { ...paceState(), size: 1, send: deleteOne, limit: 16, max: 16, gap: 400, floor: 125 }
+    DELETE: { ...paceState(), size: 1, send: deleteOne, active: 0, max: 80, gap: 400, floor: 125 }
   }
   let cooldown = 0
   let owner
@@ -54,6 +54,7 @@ function libraryClient(report = () => {}) {
           pace.round++
           pace.streak = 0
           if (deleting) pace.limit = 1
+          if (method === "DELETE") pace.latency = { recent: [] }
           const accepted = pace.starts.filter(time => time < now).length
           // Measure through the server reset time, including the 429 round trip.
           const estimate = accepted >= 4 && retry >= 5000 ? (received + retry - pace.starts[0]) / accepted : 0
@@ -71,7 +72,7 @@ function libraryClient(report = () => {}) {
       if (!response.ok) throw Error(`ChatGPT returned HTTP ${response.status}.`)
       const result = await response.json().catch(() => { throw Error("Unexpected response from ChatGPT.") })
       if (token && round === pace.round && (!deleting || result?.success === true)) {
-        if (method === "DELETE") tunePermanent(pace)
+        if (method === "DELETE") trackLatency(pace, now)
         if (++pace.streak === 4) {
           if (method === "POST") pace.limit = Math.min(pace.max, pace.limit + 1)
           pace.gap = Math.max(pace.floor, Math.ceil(pace.gap * 0.8))
@@ -147,8 +148,9 @@ function libraryClient(report = () => {}) {
 
   async function* deletePermanently(images, signal, onBatch = () => {}) {
     const token = await authorize(images, signal)
-    if (!writes.DELETE.round) writes.DELETE.limit = writes.DELETE.max
+    writes.DELETE.limit = writes.DELETE.round ? Math.min(writes.DELETE.limit, 72) : 72
     writes.DELETE.sample = null
+    writes.DELETE.latency = { recent: [] }
     const total = Math.ceil(images.length / batchSize)
     // Count progress in groups of 25 without draining the queue between groups.
     let confirmed = 0
@@ -185,8 +187,18 @@ function libraryClient(report = () => {}) {
 
     for (;;) {
       let timer, wake
-      if (!failure && !signal.aborted && (retries.length || index < images.length) && pending.size < pace.limit) {
-        const delay = nextDelay(pace)
+      if (!failure && !signal.aborted && (retries.length || index < images.length)) {
+        // Wake even when the queue is full and no response is coming back.
+        let stall = Infinity
+        if (pace === writes.DELETE && pace.active > 4 && pace.limit > 4) {
+          stall = pace.latency.last + 10000 - Date.now()
+          if (stall <= 0) {
+            backOff(pace, 4)
+            onSlots(pace.active, pace.max, pace.limit)
+            continue
+          }
+        }
+        const delay = Math.min(stall, pending.size < pace.limit ? nextDelay(pace) : Infinity)
         if (delay <= 0) {
           launch()
           continue
@@ -196,7 +208,7 @@ function libraryClient(report = () => {}) {
           continue
         }
         // Recheck the queue on the next completion or when another start is due.
-        wake = new Promise(resolve => { timer = setTimeout(resolve, delay) })
+        if (delay < Infinity) wake = new Promise(resolve => { timer = setTimeout(resolve, delay) })
       }
       if (!pending.size) break
       const done = await Promise.race(wake ? [...pending, wake] : pending)
@@ -212,7 +224,11 @@ function libraryClient(report = () => {}) {
   async function deleteOne([image], signal, token, confirmed, attempt) {
     const query = new URLSearchParams({ file_id: image.fileId, file_name: image.name, soft_delete: "false" })
     if (image.parentId) query.set("parent_directory_id", image.parentId)
+    const pace = writes.DELETE
+    if (!pace.active) pace.latency.last = Date.now()
+    onSlots(++pace.active, pace.max, pace.limit)
     const result = await request(`/backend-api/files/library/files/${image.id}?${query}`, signal, token, { method: "DELETE", attempt })
+      .finally(() => onSlots(--pace.active, pace.max, pace.limit))
     if (result?.success !== true) throw Error("ChatGPT did not confirm permanent deletion.")
     confirmed.push(image)
   }
@@ -240,6 +256,47 @@ function libraryClient(report = () => {}) {
   return { pages, trash, deletePermanently }
 }
 
+function backOff(pace, limit) {
+  if (limit >= pace.limit) return
+  const state = pace.latency
+  state.previous ??= pace.limit
+  // A stall before the first measurements can also be a slow startup.
+  state.cut = state.baseline ? Date.now() : 0
+  state.healthy = 0
+  pace.limit = limit
+  pace.sample = null
+}
+
+function trackLatency(pace, started) {
+  const state = pace.latency
+  state.last = Date.now()
+  const elapsed = state.last - started
+  state.recent.push(elapsed)
+  if (state.recent.length > 5) state.recent.shift()
+  if (state.recent.length === 5) {
+    const median = [...state.recent].sort((a, b) => a - b)[2]
+    state.baseline ??= Math.max(250, median)
+    if (median >= 2 * state.baseline) {
+      const half = Math.ceil((state.previous ?? pace.limit) / 2)
+      backOff(pace, median >= 3 * state.baseline ? Math.min(12, half) : half)
+      state.healthy = 0
+      return
+    }
+  }
+  if (!state.previous) return tunePermanent(pace)
+
+  // Once we know normal latency, only fresh requests count toward recovery.
+  if (started < state.cut) return
+  state.healthy = elapsed < 2 * state.baseline ? state.healthy + 1 : 0
+  if (state.healthy < 4) return
+  // Ease out of a stall, then let measured throughput guide further growth.
+  const target = state.cut ? Math.min(12, state.previous) : state.previous
+  if (pace.limit < target) pace.limit = Math.min(target, pace.limit + (pace.round ? 1 : 4))
+  state.healthy = 0
+  if (pace.limit >= target) state.previous = null
+  else if (state.cut) state.cut = state.last
+}
+
 function tunePermanent(pace) {
   const now = Date.now()
   const { limit, round } = pace
@@ -256,13 +313,15 @@ function tunePermanent(pace) {
   const stalled = limit > sample.limit && rate < sample.rate * 1.03
   const slowed = limit === sample.limit && rate < sample.rate * 0.9
   const reductionHelped = limit < sample.limit && rate > sample.rate * 1.1
+  const canGrow = pace.active === limit && (sample.rate > 0 || round > 0)
   if (stalled) {
     pace.limit = sample.limit
   } else if (slowed || reductionHelped) {
     pace.limit = Math.max(1, limit - 2)
-  } else if (limit >= sample.limit || rate < sample.rate * 0.95) {
-    // Try more slots if the smaller queue hurt throughput. Recover slowly after a 429.
-    pace.limit = Math.min(pace.max, limit + (round ? 1 : 2))
+  } else if (canGrow && (limit >= sample.limit || rate < sample.rate * 0.95)) {
+    // Two extra slots at 72 add less than the 3% gain needed to keep them.
+    const step = limit >= 72 ? 4 : 2
+    pace.limit = Math.min(pace.max, limit + (round ? 1 : step))
   }
   pace.sample = { round, since: now, count: 0, limit, rate }
 }

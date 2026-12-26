@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GPT Cleaner",
-  "version": "0.14.0",
+  "version": "0.16.0",
   "description": "Filter ChatGPT Library images by timestamp, then move matches to Trash or permanently delete them.",
   "permissions": ["activeTab", "scripting"],
   "action": { "default_title": "Preview ChatGPT Library images" },
