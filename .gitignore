@@ -1,5 +1,8 @@
 *.md
 !/README.md
 !/PRIVACY.md
+!/PRODUCT.md
+!/DESIGN.md
+!/.impeccable/surfaces/*.md
 !/store/listing.md
 /dist/

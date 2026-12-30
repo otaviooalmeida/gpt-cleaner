@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-30T21:20:00Z",
+  "title": "Design System: GPT Cleaner",
+  "extensions": {
+    "colorMeta": {
+      "ice": {
+        "role": "primary",
+        "displayName": "Ice",
+        "canonical": "#a7dbff",
+        "tonalRamp": [
+          "#0b2740",
+          "#113f60",
+          "#085e99",
+          "#3d81b3",
+          "#70aada",
+          "#a7dbff",
+          "#c4e7ff",
+          "#ebf5ff"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#101112",
+        "tonalRamp": [
+          "#101112",
+          "#151617",
+          "#1e2022",
+          "#2b2d30",
+          "#494d52",
+          "#6b7178",
+          "#adb2b8",
+          "#f2f3f4"
+        ]
+      },
+      "coral": {
+        "role": "danger",
+        "displayName": "Coral",
+        "canonical": "#ffaaa1",
+        "tonalRamp": [
+          "#451511",
+          "#651c16",
+          "#87221a",
+          "#aa281e",
+          "#cd5a4e",
+          "#ec8276",
+          "#ffaaa1",
+          "#ffebe8"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Extension name",
+        "purpose": "One shared heading on both surfaces."
+      },
+      "label": {
+        "displayName": "Metadata",
+        "purpose": "Date labels, times and preview eligibility."
+      }
+    },
+    "shadows": [
+      {
+        "name": "floating-preview",
+        "value": "0 12px 42px #030d2038",
+        "purpose": "Separate the extension from the host page."
+      }
+    ],
+    "motion": [
+      {
+        "name": "reveal",
+        "value": "180ms cubic-bezier(.16,1,.3,1)",
+        "purpose": "Open exact dates, unless reduced motion is preferred."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact-width",
+        "value": "420px"
+      },
+      {
+        "name": "short-height",
+        "value": "600px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Start a preview or review Trash.",
+      "html": "<button class='ds-primary'>Preview images</button>",
+      "css": ".ds-primary{background:#a7dbff;color:#0b2740;font:550 14px system-ui;border:none;border-radius:9px;padding:6px 10px;min-height:42px;width:100%}.ds-primary:hover{background:#c4e7ff}.ds-primary:focus-visible{outline:2px solid #a7dbff;outline-offset:2px}.ds-primary:active{background:#a7dbff}"
+    },
+    {
+      "name": "Primary action in light mode",
+      "kind": "button",
+      "refersTo": "button-primary-light",
+      "description": "Use marine on pale surfaces.",
+      "html": "<button class='ds-light'>Preview images</button>",
+      "css": ".ds-light{background:#085e99;color:white;font:550 14px system-ui;border:none;border-radius:9px;padding:6px 10px;min-height:42px;width:100%}.ds-light:hover{background:#064a7b}.ds-light:focus-visible{outline:2px solid #085e99;outline-offset:2px}.ds-light:active{background:#085e99}"
+    },
+    {
+      "name": "Permanent action",
+      "kind": "button",
+      "refersTo": "button-permanent",
+      "description": "Open the confirmation for all eligible matches.",
+      "html": "<div style='background:#151617'><button class='ds-permanent'>Delete permanently</button></div>",
+      "css": ".ds-permanent{color:#ffaaa1;background:transparent;font:550 14px system-ui;min-height:34px;border:0;border-radius:9px;width:100%}.ds-permanent:hover{background:#382423}.ds-permanent:focus-visible{outline:2px solid #a7dbff;outline-offset:2px}.ds-permanent:active{background:#451511}"
+    },
+    {
+      "name": "Permanent confirmation",
+      "kind": "button",
+      "refersTo": "button-confirm-permanent",
+      "description": "Only in a review with scope, warning and cancel.",
+      "html": "<button class='ds-confirm'>Permanently delete</button>",
+      "css": ".ds-confirm{background:#ffaaa1;color:#451511;min-height:42px;padding:6px 15px;font:550 14px system-ui;border:none;border-radius:9px}.ds-confirm:hover{filter:brightness(1.08)}.ds-confirm:focus-visible{outline:2px solid #a7dbff;outline-offset:2px}.ds-confirm:active{filter:none}"
+    },
+    {
+      "name": "Date window",
+      "kind": "custom",
+      "refersTo": "date-window",
+      "description": "A bounded end, open start and native disclosure.",
+      "html": "<details class='ds-dates'><summary><span>Earliest</span><i></i><span>Jun 30, 2026</span></summary></details>",
+      "css": ".ds-dates{background:#101112;padding:0 22px}.ds-dates summary{display:flex;align-items:center;gap:12px;color:#adb2b8;font:13px system-ui;padding:14px 0;cursor:pointer}.ds-dates span:last-child{text-align:right}.ds-dates i{height:1px;background:#a7dbff;flex:1;position:relative}.ds-dates i:before,.ds-dates i:after{content:'';position:absolute;top:-3px;width:5px;height:5px;background:#101112;border:1px solid #a7dbff;border-radius:50%}.ds-dates i:after{right:0;background:#a7dbff}.ds-dates summary:hover,.ds-dates summary:active,.ds-dates[open] summary{color:#a7dbff}.ds-dates summary:focus-visible{outline:2px solid #a7dbff;outline-offset:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Date window",
+    "overview": "Put the dates in view before asking someone to remove images. Use the same header, theme control and action hierarchy in the popup and in the Library panel.\n\nThe date window connects the start and end of the filter. A filled endpoint marks a specified date. A hollow endpoint means there is no limit on that side.",
+    "keyCharacteristics": [
+      "Paired date boundaries with explicit text labels.",
+      "Fixed thumbnail footprints and right-aligned dates.",
+      "A separate permanent action with a distinct confirmation."
+    ],
+    "rules": [
+      {
+        "name": "The Coral Rule",
+        "body": "Reserve coral and its light-theme brick counterpart for permanent deletion and its warning.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do keep filter boundaries and the eligible count visible before confirmation.",
+      "Do name the next theme in the toggle’s accessible label."
+    ],
+    "donts": [
+      "Don't display request rates, slot counts or other developer diagnostics.",
+      "Don't use a destructive fill for the initial permanent deletion action."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "1bfeeff6f14ee8eaf3f7244fbeae4132bd959d4a51e11ddbdf3bacf4dde2224d"
+  }
+}
