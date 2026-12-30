@@ -14,12 +14,14 @@ GPT Cleaner is a Chrome extension for finding and removing images from your Chat
 
 1. Sign in to ChatGPT and open [ChatGPT Space](https://chatgpt.com/space?tab=all&storage_cleanup=true&category=images).
 2. Open Chrome’s **Extensions** menu, select **GPT Cleaner**, then click **Preview images**.
-3. Under **Delete from**, choose a preset such as **3 months ago and older**, or enter an exact date range in your local time zone.
-4. Wait for **Library loaded**, then review the matching images.
-5. Choose **Move to Trash** or **Permanently delete**. Check the image count and date range before confirming.
+3. Choose a preset such as **3 months ago and older**, or select **Exact date range** to edit the dates in your local time zone.
+4. Wait for the scan to finish, then review the matching images. Click the date strip to see exact times.
+5. Choose **Move to Trash** or **Delete permanently**. Check the image count and date range before confirming.
 
 > [!WARNING]
 > Both actions apply to **all eligible matches**, including images beyond the visible rows. **All dates** includes undated images. Permanent deletion skips Trash and cannot be undone. **Stop** cancels queued requests, but requests already sent may still finish.
+
+The popup and preview open in dark mode by default. Use the sun or moon in the upper right to switch themes. Chrome saves this preference locally.
 
 ## Install in Developer mode
 

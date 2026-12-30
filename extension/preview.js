@@ -8,144 +8,207 @@
   panel.innerHTML = `
     <style>
       :host { all: initial; position: fixed; z-index: 2147483647; top: 16px; right: 16px;
-        width: min(394px, 100vw - 32px); color-scheme: light dark; }
-      section { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); overflow: auto;
-        font: 14px/1.45 system-ui; background: Canvas; color: CanvasText; border: 1px solid #8885;
-        border-radius: 16px; box-shadow: 0 8px 40px #0003; }
-      header, footer, label, article, nav { display: flex; align-items: center; gap: 10px; }
-      header, footer { padding: 14px 16px; }
-      header { font-size: 17px; font-weight: 650; }
-      small { display: block; font-size: 12px; opacity: .75; }
-      button, input, select { font: inherit; color: inherit; border-radius: 8px; padding: 6px 9px;
-        border: 1px solid #8886; background: transparent; }
-      button { cursor: pointer; }
-      button:hover { background: #8882; }
-      header button { margin-left: auto; border: 0; font-size: 20px; padding: 0 6px; }
-      label { justify-content: space-between; margin: 0 16px 8px; }
-      select { flex: 1; min-width: 0; background: Canvas; }
-      summary { margin: 0 16px 12px; cursor: pointer; color: light-dark(#076654, #70dfc6); }
-      input { width: 74%; min-width: 0; font-size: 13px; }
-      nav { padding: 0 16px 12px; justify-content: space-between; }
-      nav button { border: 0; color: light-dark(#076654, #70dfc6); }
-      #list { overflow: auto; overscroll-behavior: contain; border-block: 1px solid #8884; }
-      #list button { margin: 10px 16px; }
-      article { padding: 10px 16px; overflow-wrap: anywhere; }
-      article + article { border-top: 1px solid #8883; }
-      img { object-fit: contain; border-radius: 6px; background: #8881; flex: none; }
-      footer div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-      footer button { background: #087866; color: white; border: 0; padding: 8px 14px; }
-      footer button:hover { background: #065e50; }
-      #trash, #permanent { margin: 0 16px 10px; padding: 9px; font-weight: 600; }
-      #trash, #accept { background: #b42318; color: white; border: 0; }
-      #trash:hover, #accept:hover { background: #941d14; }
-      #permanent { color: light-dark(#a61b12, #ffa39b); border-color: currentColor; margin-bottom: 14px; }
-      #review { border-top: 1px solid #8884; padding: 14px 16px; }
+        width: min(440px, 100vw - 32px); }
+      section { --pad: 22px; display: flex; flex-direction: column; max-height: calc(100dvh - 32px);
+        overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 16px;
+        box-shadow: 0 12px 42px #030d2038; }
+      section > :not(#list) { flex: none; }
+      .filters { padding: 16px var(--pad) 0; }
+      .preset { display: flex; position: relative; align-items: center; }
+      .preset svg { position: absolute; pointer-events: none; }
+      .preset svg:first-child { left: 13px; color: var(--accent); }
+      .preset svg:last-child { right: 13px; }
+      select, input { border: 1px solid var(--edge); background: var(--field); min-width: 0; }
+      .preset select { appearance: none; cursor: pointer; padding: 0 40px; height: 42px; width: 100%; font-weight: 550; }
+      select:hover:not(:disabled) { background: var(--hover); }
+      details { border-bottom: 1px solid var(--line); }
+      summary, .dates label, nav, .results, article { display: flex; align-items: center; gap: 12px; }
+      summary { cursor: pointer; padding: 14px 0; color: var(--sub); font-size: 13px; }
+      summary::-webkit-details-marker { display: none; }
+      summary:hover, details[open] summary { color: var(--accent); }
+      summary span:last-child, .stamp { text-align: right; }
+      .span { flex: 1; position: relative; height: 1px; min-width: 16px; background: var(--accent); }
+      .span::before, .span::after { content: ''; position: absolute; top: -3px; width: 7px; height: 7px;
+        border-radius: 50%; border: 1.5px solid var(--accent); background: var(--bg); }
+      .span::after { right: 0; }
+      .span.start::before, .span.end::after { background: var(--accent); }
+      .dates label { margin-bottom: 8px; justify-content: space-between; }
+      .dates input { width: 76%; padding: 7px; font-size: 13px; }
+      nav { justify-content: space-between; padding-bottom: 10px; }
+      nav small { overflow-wrap: anywhere; }
+      .dates button, #action { font-size: 13px; color: var(--accent); margin-right: -9px; flex: none; }
+      @media (prefers-reduced-motion: no-preference) {
+        details[open] .dates { animation: reveal .18s cubic-bezier(.16,1,.3,1); }
+        @keyframes reveal { from { transform: translateY(-5px); opacity: .5; } }
+      }
+      .results { padding: 7px var(--pad) 5px; justify-content: space-between; }
+      output { font-weight: 600; overflow-wrap: anywhere; }
+      output small:not(:empty) { display: block; margin-top: 2px; }
+      #action svg { width: 16px; color: var(--sub); }
+      #action span:empty { display: none; }
+      #list { overflow: auto; overscroll-behavior: contain; padding: 0 var(--pad); scrollbar-width: thin;
+        min-height: min(68px, 16dvh); max-height: 420px; }
+      #list:empty { display: none; }
+      #list button { margin: 8px auto; color: var(--accent); }
+      article { padding: 8px 0; font-weight: 500; overflow-wrap: anywhere; }
+      article small { display: block; margin-top: 2px; }
+      .stamp small { display: none; }
+      section:has(details[open]) .stamp small { display: block; }
+      .thumb { display: grid; place-items: center; flex: none; width: 46px; height: 46px; color: var(--sub);
+        border-radius: 7px; overflow: hidden; background: var(--field); }
+      .thumb > * { grid-area: 1/1; }
+      .thumb img { object-fit: contain; background: var(--field); }
+      .stamp { flex: none; max-width: 42%; margin-left: auto; font-size: 13px; color: var(--sub); font-weight: 400; }
+      #review, footer { border-top: 1px solid var(--line); background: var(--bar); padding: 16px var(--pad); margin-top: 8px; }
       #review strong { font-size: 16px; }
       #review p { margin: 6px 0; }
       #review nav { padding: 14px 0 0; justify-content: flex-end; }
-      #review button { padding: 8px 12px; font-weight: 600; }
-      #cancel { color: inherit; border: 1px solid #8886; }
-      #review .warning { color: light-dark(#a61b12, #ffa39b); font-weight: 600; }
-      button:disabled { opacity: .55; cursor: default; }
+      #cancel { border: 1px solid var(--edge); min-height: 42px; padding-inline: 15px; }
+      #review #accept { width: auto; padding-inline: 15px; }
+      #review.forever #accept { color: var(--on-confirm); background: var(--confirm); }
+      #review.forever #accept:hover { filter: brightness(1.08); }
+      #review.forever #notice, #permanent { color: var(--danger); }
+      #permanent { margin-top: 6px; width: 100%; }
+      #permanent:hover { background: var(--alert); }
+      @media (max-width: 420px) {
+        :host { top: 8px; right: 8px; width: calc(100vw - 16px); }
+        section { --pad: 14px; max-height: calc(100dvh - 16px); }
+        section header { padding: 10px 9px 10px var(--pad); }
+        .dates label { display: block; }
+        .dates input { display: block; width: 100%; margin-top: 4px; }
+        article { gap: 8px; }
+        #review nav { flex-wrap: wrap; }
+      }
+      @media (max-height: 600px) {
+        .filters { padding-top: 12px; }
+        summary, footer { padding-block: 8px; }
+        #list:not(:empty) { min-height: 96px; }
+      }
     </style>
-    <section aria-label="Library image preview">
-      <header>Library images <button aria-label="Close">×</button></header>
-      <label>Delete from
-        <select>
-          <option value="">All dates</option>
-          <option value="1w">1 week ago and older</option>
-          <option value="2w">2 weeks ago and older</option>
-          <option value="1m">1 month ago and older</option>
-          <option value="2m">2 months ago and older</option>
-          <option value="3m">3 months ago and older</option>
-          <option value="6m">6 months ago and older</option>
-          <option value="12m">1 year ago and older</option>
-          <option value="custom" hidden>Exact date range</option>
-        </select>
-      </label>
-      <details>
-        <summary>Or select an exact date range</summary>
-        <label>From <input type="datetime-local" step="1"></label>
-        <label>Through <input type="datetime-local" step="1"></label>
-        <nav><small></small><button>Clear dates</button></nav>
-      </details>
-      <div id="review" role="group" aria-labelledby="question" aria-describedby="scope notice" hidden>
+    <section class="cleaner" aria-label="Library image preview">
+      <div class="filters">
+        <label class="preset">${cleanerIcon("calendar")}
+          <select aria-label="Delete from">
+            <option value="">All dates</option>
+            <option value="1w">1 week ago and older</option>
+            <option value="2w">2 weeks ago and older</option>
+            <option value="1m">1 month ago and older</option>
+            <option value="2m">2 months ago and older</option>
+            <option value="3m">3 months ago and older</option>
+            <option value="6m">6 months ago and older</option>
+            <option value="12m">1 year ago and older</option>
+            <option value="custom">Exact date range</option>
+          </select>${cleanerIcon("down")}
+        </label>
+        <details>
+          <summary title="Edit exact date range">
+            <span id="start"></span>
+            <i class="span"></i>
+            <span id="end"></span>
+          </summary>
+          <div class="dates">
+            <label>From <input type="datetime-local" step="1"></label>
+            <label>Through <input type="datetime-local" step="1"></label>
+            <nav><small></small><button>Clear dates</button></nav>
+          </div>
+        </details>
+      </div>
+      <div class="results">
+        <output aria-live="polite"><span></span><small></small></output>
+        <button id="action">${cleanerIcon("refresh")}<span></span></button>
+      </div>
+      <div id="review" role="group" aria-labelledby="question" aria-describedby="scope notice warning" hidden>
         <strong id="question"></strong>
         <p id="scope"></p>
         <p id="notice"></p>
-        <small>Includes matches beyond the displayed rows. Stop lets active requests finish.</small>
-        <nav><button id="cancel">Cancel</button><button id="accept"></button></nav>
+        <small id="warning">Includes matches not shown. Stop won’t cancel requests already sent.</small>
+        <nav><button id="cancel">Cancel</button><button class="primary" id="accept"></button></nav>
       </div>
       <div id="list"></div>
-      <footer><div><output aria-live="polite"></output><small id="slots"></small></div><button>Stop</button></footer>
-      <button id="trash" hidden></button>
-      <button id="permanent" hidden></button>
+      <footer hidden>
+        <button id="trash" class="primary">${cleanerIcon("trash")}<span></span></button>
+        <button id="permanent">Delete permanently</button>
+      </footer>
     </section>`
+  const $ = selector => panel.querySelector(selector)
+  const disposeTheme = mountCleanerHeader($("section"), close)
   document.body.append(host)
-
-  const age = panel.querySelector("select")
+  const age = $("select")
   const [from, through] = panel.querySelectorAll("input")
-  const list = panel.querySelector("#list")
-  const status = panel.querySelector("output")
-  const slots = panel.querySelector("#slots")
-  const action = panel.querySelector("footer button")
-  const trash = panel.querySelector("#trash")
-  const permanent = panel.querySelector("#permanent")
-  const review = panel.querySelector("#review")
-  const cancel = panel.querySelector("#cancel")
-  const accept = panel.querySelector("#accept")
-  const clear = panel.querySelector("nav button")
-  panel.querySelector("nav small").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone + " · inclusive"
+  const list = $("#list")
+  const status = $("output span")
+  const note = $("output small")
+  const action = $("#action")
+  const footer = $("footer")
+  const trash = $("#trash")
+  const permanent = $("#permanent")
+  const review = $("#review")
+  const cancel = $("#cancel")
+  const accept = $("#accept")
+  const clear = $(".dates button")
+  $(".dates small").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone + " · inclusive"
+  const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
+  const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" })
   let images = []
   let scan, progress, complete, targets = []
-  let started, throttles, pausedUntil
-  let batchProgress = ""
-  const api = libraryClient((wait, requests) => {
-    if (scan?.signal.aborted) return
-    pausedUntil = Date.now() + wait
-    throttles = requests ? `HTTP 429 after ${requests} recent attempt${requests === 1 ? "" : "s"}` : "Session rate limited"
-    status.textContent = `${batchProgress}${throttles} · waiting ${Math.ceil(wait / 1000)}s`
-  }, (active, max, limit) => {
-    slots.textContent = `${active}/${max} slots active · Current limit ${limit}`
+  const api = libraryClient(() => {
+    if (!scan?.signal.aborted) note.textContent = "Waiting for ChatGPT to resume…"
   })
-
-  function rate(count, label) {
-    const seconds = (performance.now() - started) / 1000
-    const speed = seconds >= 1 ? ` · ${(count / seconds).toFixed(1)} ${label}/s` : ""
-    const waiting = throttles && !scan?.signal.aborted && Date.now() < pausedUntil
-    return speed + (throttles ? ` · ${throttles}` : "") +
-      (waiting ? ` · paused until ${new Date(pausedUntil).toLocaleTimeString()}` : "")
-  }
 
   function close() {
     scan?.abort()
     host.remove()
     navigation.removeEventListener("navigate", close)
+    disposeTheme()
   }
-  panel.querySelector("header button").onclick = close
   navigation.addEventListener("navigate", close)
+
+  function setBusy(busy) {
+    $("#action svg").toggleAttribute("hidden", busy)
+    $("#action span").textContent = busy ? "Stop" : ""
+    action.title = action.ariaLabel = busy ? "Stop" : "Refresh"
+    action.disabled = false
+  }
+
+  function failure(error) {
+    if (error.message?.startsWith("Rate limited")) return "ChatGPT is busy. Try again later."
+    if (/sign.in|account changed/i.test(error.message)) return error.message
+    return "ChatGPT couldn’t complete the request. Refresh to verify."
+  }
 
   function row(image) {
     const item = document.createElement("article")
+    const thumb = document.createElement("div")
+    thumb.className = "thumb"
+    thumb.innerHTML = cleanerIcon("image")
     const name = document.createElement("div")
     name.textContent = image.name
-    const detail = document.createElement("small")
-    detail.textContent = image.time == null ? "Timestamp unavailable"
-      : image.source + " · " + new Date(image.time).toLocaleString()
-    if (!image.canDelete) detail.textContent += " · Preview only"
-    name.append(detail)
-    item.append(name)
+    if (!image.canDelete) {
+      const detail = document.createElement("small")
+      detail.textContent = "Preview only"
+      name.append(detail)
+    }
+    const date = document.createElement("div")
+    date.className = "stamp"
+    date.textContent = image.time == null ? "Undated" : dateFormat.format(image.time)
+    if (image.time != null) {
+      const time = document.createElement("small")
+      time.textContent = timeFormat.format(image.time)
+      date.title = `${image.source} · ${date.textContent}, ${time.textContent}`
+      date.append(time)
+    }
+    item.append(thumb, name, date)
     if (image.thumbnail && URL.canParse(image.thumbnail, location.origin)) {
       const url = new URL(image.thumbnail, location.origin)
       if (url.origin === location.origin && (url.pathname === "/backend-api/estuary/content" ||
           /^\/library\/files\/[\w-]+\/thumbnail$/.test(url.pathname))) {
-        const img = new Image(60, 60)
+        const img = new Image(46, 46)
         img.alt = ""
         img.loading = "lazy"
         img.referrerPolicy = "no-referrer"
         img.onerror = () => img.remove()
         img.src = url.href
-        item.prepend(img)
+        thumb.append(img)
       }
     }
     return item
@@ -163,7 +226,7 @@
     review.hidden = true
     accept.onclick = null
     targets = []
-    trash.hidden = permanent.hidden = true
+    footer.hidden = true
     if (reset) {
       list.replaceChildren()
       list.scrollTop = 0
@@ -171,23 +234,31 @@
     }
     const start = from.value ? Date.parse(from.value) : -Infinity
     const end = through.value ? Date.parse(through.value) : Infinity
+    $("#start").textContent = Number.isFinite(start) ? dateFormat.format(start) : "Earliest"
+    $("#end").textContent = Number.isFinite(end) ? dateFormat.format(end) : "Latest"
+    $(".span").classList.toggle("start", Boolean(from.value))
+    $(".span").classList.toggle("end", Boolean(through.value))
+    if (age.value === "custom" && !from.value && !through.value) {
+      status.textContent = "Enter a start or end date."
+      note.textContent = ""
+      return
+    }
     if (!from.validity.valid || !through.validity.valid || !(start <= end)) {
       status.textContent = "Enter a valid date range, earliest first."
+      note.textContent = ""
       return
     }
     const visible = images.filter(({ time }) => inRange(time, start, end))
     if (complete && !scan) {
       targets = visible.filter(image => image.canDelete)
-      trash.hidden = permanent.hidden = !targets.length
-      const count = `${targets.length} matching image${targets.length === 1 ? "" : "s"}`
-      trash.textContent = `Move ${count} to Trash…`
-      permanent.textContent = `Permanently delete ${count}…`
+      footer.hidden = !targets.length
+      $("#trash span").textContent = `Move ${targets.length} to Trash`
     }
     const missing = images.filter(image => image.time == null).length
-    status.textContent = `${visible.length} of ${images.length} images`
-    const note = document.createElement("small")
-    note.textContent = progress + (missing ? ` · ${missing} undated` : "")
-    status.append(note)
+    const total = `${images.length} image${images.length === 1 ? "" : "s"}`
+    status.textContent = visible.length === images.length ? total : `${visible.length} of ${total}`
+    if (complete && !visible.length) status.textContent = images.length ? "No images in this range" : "No images found"
+    note.textContent = [progress, missing && `${missing} undated`].filter(Boolean).join(" · ")
     // While paging, retain the user's position and already loaded thumbnails.
     more.remove()
     for (const image of visible.slice(list.childElementCount, limit)) list.append(row(image))
@@ -197,12 +268,9 @@
   async function load() {
     if (age.value && age.value !== "custom") through.value = ageCutoff(age.value)
     complete = false
-    started = performance.now()
-    throttles = ""
-    let pages = 0
     scan = new AbortController()
     const { signal } = scan
-    action.textContent = "Stop"
+    setBusy(true)
     images.length = 0
     progress = "Loading Library…"
     render()
@@ -210,16 +278,15 @@
       for await (const page of api.pages(signal)) {
         signal.throwIfAborted()
         images.push(...page)
-        progress = `Loading · ${++pages} pages` + rate(pages, "pages")
         render(false)
       }
       complete = true
-      progress = "Library loaded" + rate(pages, "pages")
+      progress = ""
     } catch (error) {
-      progress = "Partial preview · " + (signal.aborted ? "Stopped" : error.message) + rate(pages, "pages")
+      progress = "Partial preview · " + (signal.aborted ? "Stopped" : failure(error))
     } finally {
       scan = null
-      action.textContent = "Refresh"
+      setBusy(false)
       if (host.isConnected) {
         images.sort((a, b) => b.time - a.time)
         render()
@@ -232,21 +299,20 @@
     const trigger = event.currentTarget
     const forever = trigger === permanent
     const batch = targets.slice()
-    const count = `${batch.length} Library image${batch.length === 1 ? "" : "s"}`
-    panel.querySelector("#question").textContent = forever ? `Permanently delete ${count}?` : `Move ${count} to Trash?`
+    const count = `${batch.length} image${batch.length === 1 ? "" : "s"}`
+    $("#question").textContent = forever ? `Permanently delete ${count}?` : `Move ${count} to Trash?`
     const range = [from.value && "From " + from.value.replace("T", " "), through.value && "Through " + through.value.replace("T", " ")]
-    panel.querySelector("#scope").textContent = range.filter(Boolean).join(" · ") || "All dates, including undated images."
-    const notice = panel.querySelector("#notice")
-    notice.classList.toggle("warning", forever)
-    notice.textContent = forever ? "This skips Trash and cannot be undone." : "Items in Trash are permanently deleted after 30 days."
+    $("#scope").textContent = range.filter(Boolean).join(" · ") || "All dates, including undated images."
+    review.classList.toggle("forever", forever)
+    $("#notice").textContent = forever ? "Skips Trash. This can’t be undone." : "Items in Trash are deleted after 30 days."
     accept.textContent = forever ? "Permanently delete" : "Move to Trash"
-    trash.hidden = permanent.hidden = true
+    footer.hidden = true
     review.hidden = false
     cancel.focus()
     cancel.onclick = () => {
       review.hidden = true
       accept.onclick = null
-      trash.hidden = permanent.hidden = false
+      footer.hidden = false
       trigger.focus()
     }
     accept.onclick = click => {
@@ -267,40 +333,32 @@
 
     scan = new AbortController()
     const { signal } = scan
-    started = performance.now()
-    throttles = ""
     age.disabled = from.disabled = through.disabled = clear.disabled = more.disabled = true
-    trash.hidden = permanent.hidden = true
-    action.textContent = "Stop"
+    footer.hidden = true
+    setBusy(true)
+    action.focus()
     const remove = forever ? api.deletePermanently : api.trash
     const verb = forever ? "Permanently deleted" : "Moved"
     const removed = new Set()
     const update = () => {
-      status.textContent = `${batchProgress}${verb} ${removed.size} of ${batch.length}` + rate(removed.size, "images")
+      status.textContent = `${forever ? "Deleting" : "Moving to Trash"} · ${removed.size} of ${batch.length}`
+      note.textContent = ""
     }
     update()
     try {
-      const run = remove(batch, signal, (current, total) => {
-        batchProgress = `Batch ${current} of ${total} · `
-        update()
-      })
-      for await (const image of run) {
+      for await (const image of remove(batch, signal)) {
         removed.add(image.id)
         if (!signal.aborted) update()
       }
-      progress = `${verb} ${removed.size}` + (forever ? "" : " to Trash") + rate(removed.size, "images")
+      progress = `${verb} ${removed.size}` + (forever ? "" : " to Trash")
     } catch (error) {
       const stopped = error === signal.reason
       complete = stopped
-      progress = `${batchProgress}${removed.size} of ${batch.length} confirmed. ` +
-        (stopped ? "Stopped." : `${error.message} Refresh to verify.`) + rate(removed.size, "images")
+      progress = `${removed.size} of ${batch.length} confirmed. ` + (stopped ? "Stopped." : failure(error))
     } finally {
-      batchProgress = ""
-      slots.textContent = ""
       scan = null
       age.disabled = from.disabled = through.disabled = clear.disabled = more.disabled = false
-      action.textContent = "Refresh"
-      action.disabled = false
+      setBusy(false)
       if (host.isConnected) {
         images = images.filter(image => !removed.has(image.id))
         render()
@@ -313,12 +371,17 @@
     scan.abort()
     if (from.disabled) {
       action.disabled = true
-      status.textContent = "Stopping after active requests finish…"
+      note.textContent = "Stopping after active requests finish…"
     }
   }
   age.onchange = () => {
-    from.value = ""
-    through.value = age.value ? ageCutoff(age.value) : ""
+    if (age.value === "custom") {
+      $("details").open = true
+      from.focus()
+    } else {
+      from.value = ""
+      through.value = age.value ? ageCutoff(age.value) : ""
+    }
     render()
   }
   from.oninput = through.oninput = () => {

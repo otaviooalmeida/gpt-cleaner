@@ -39,7 +39,11 @@ Check the URL of the tab where the user opened GPT Cleaner. Offer a link to Spac
 
 ### scripting
 
-Run the packaged library.js and preview.js in the active ChatGPT Space or Library tab when the user chooses Preview images. They display the panel, filter results and send confirmed actions using the existing session. All executable code is bundled.
+Run the packaged library.js, ui.js and preview.js in the active ChatGPT Space or Library tab when the user chooses Preview images. They display the panel, filter results and send confirmed actions using the existing session. All executable code is bundled.
+
+### storage
+
+Save only the light or dark theme preference in local extension storage so the popup and Library preview remember the same choice. Session data and Library results stay in memory.
 
 ### Remote code
 
@@ -62,8 +66,8 @@ The extension does not sell data, transfer it for unrelated purposes, use it for
 
 1. Sign in to a ChatGPT test account with Library access and a disposable image. No separate extension login or API key is needed.
 2. Visit https://chatgpt.com/space?tab=all&storage_cleanup=true&category=images and click GPT Cleaner > Preview images.
-3. Wait for Library loaded. Choose an age or date range, then clear dates to see all images.
-4. Click Move to Trash, then Cancel. Open Permanently delete and press Escape. Do not confirm deletion on real files.
+3. Wait for the scan to finish. Choose an age or date range, then clear dates to see all images.
+4. Click Move to Trash, then Cancel. Open Delete permanently and press Escape. Do not confirm deletion on real files.
 
 ## Publisher notes
 

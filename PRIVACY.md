@@ -1,6 +1,6 @@
 # GPT Cleaner privacy policy
 
-Last updated December 28, 2026
+Last updated December 30, 2026
 
 GPT Cleaner is an independent Chrome extension for reviewing and removing images from your ChatGPT Library by date. It is not affiliated with or endorsed by OpenAI.
 
@@ -18,6 +18,8 @@ GPT Cleaner communicates directly with ChatGPT over HTTPS. The extension has no 
 GPT Cleaner's use and transfer of user data follow the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use), including its Limited Use requirements. The extension uses this information only for the features described above. The developer does not sell it, use it for advertising or credit decisions, or receive it for human review.
 
 ## Retention and control
+
+GPT Cleaner saves only your light or dark theme preference in Chrome’s local extension storage. This setting is shared by the popup and preview on this device and is not synced to other devices.
 
 GPT Cleaner processes session data and preview results in memory. It does not write them to extension storage or a database. Closing the preview or leaving the page stops queued work. Requests already sent to ChatGPT may still finish. Your browser and ChatGPT manage their own caches and session data.
 

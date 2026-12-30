@@ -10,7 +10,7 @@ archive="dist/gpt-cleaner-$version.zip"
 # Always create a fresh archive so previously bundled files can't survive an update.
 (
   cd extension
-  zip -q -X -9 - manifest.json popup.html popup.js library.js preview.js \
+  zip -q -X -9 - manifest.json popup.html popup.js library.js ui.js preview.js \
     icons/{16,24,32,48,128}.png
 ) > "$archive.tmp"
 unzip -tq "$archive.tmp"
