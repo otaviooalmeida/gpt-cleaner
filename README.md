@@ -2,10 +2,12 @@
 
 A Chrome extension that previews ChatGPT Library images by timestamp and lets you move matches to Trash or permanently delete them. It fetches metadata in pages without scrolling Space.
 
+Independent extension, unaffiliated with OpenAI. Read the [privacy policy](PRIVACY.md) for details about session and Library data.
+
 ## Use
 
 1. Open `chrome://extensions`, enable **Developer mode** and choose **Load unpacked**. Select the `extension/` directory. If GPT Cleaner is already installed, reload the extension and refresh the ChatGPT tab.
-2. Sign in, open [ChatGPT Space](https://chatgpt.com/space?tab=all&storage_cleanup=true&category=images) and click GPT Cleaner in Chrome's Extensions menu.
+2. Sign in, open [ChatGPT Space](https://chatgpt.com/space?tab=all&storage_cleanup=true&category=images), click GPT Cleaner in Chrome's Extensions menu and choose **Preview images**. On other pages, choose **Open ChatGPT Space** and click the extension again in the new tab.
 3. Choose an age under **Delete from** to preview images that old or older. For example, **3 months ago and older** includes images through the same local time three calendar months ago. Shorter months use their last day if needed. **Refresh** recalculates the cutoff.
    Expand **Or select an exact date range** to inspect the cutoff or edit **From**, **Through**, or both in your local timezone. Both endpoints include the entire selected second. **All dates** and **Clear dates** show all retrieved images.
 4. **Stop** keeps partial results. **Refresh** starts a fresh scan. Results are sorted newest first after loading. **Show more** displays another 40 matches without fetching another Library page.

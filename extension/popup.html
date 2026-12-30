@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Library images</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { width: 292px; margin: 20px; font: 14px/1.5 system-ui; }
+    h1 { display: flex; align-items: center; gap: 10px; font-size: 18px; margin: 0; }
+    p { margin: 14px 0; }
+    small { display: block; margin-top: 14px; opacity: .8; font-size: 12px; }
+    button, #space { box-sizing: border-box; width: 100%; text-align: center; text-decoration: none;
+      padding: 10px; font: inherit; font-weight: 600; background: #087866; color: white;
+      border-radius: 9px; border: none; cursor: pointer; }
+    #space:not([hidden]) { display: block; }
+    button:hover, #space:hover { background: #065e50; }
+    small a { color: inherit; }
+  </style>
+  <script defer src="popup.js"></script>
+</head>
+<body>
+  <h1><img src="icons/48.png" width="32" height="32" alt=""><span></span></h1>
+  <p role="status">Checking the active tab…</p>
+  <a id="space" hidden href="https://chatgpt.com/space?tab=all&amp;storage_cleanup=true&amp;category=images"
+    target="_blank" rel="noreferrer">Open ChatGPT Space</a>
+  <button hidden>Preview images</button>
+  <small>GPT Cleaner checks the active tab’s URL to detect Space. Deletion requires confirmation.
+    <a href="https://github.com/otaviooalmeida/gpt-cleaner/blob/master/PRIVACY.md" target="_blank" rel="noreferrer">Privacy policy</a></small>
+</body>
+</html>

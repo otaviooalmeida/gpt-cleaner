@@ -1,4 +1,6 @@
 (() => {
+  // The tab may have navigated since the toolbar popup opened.
+  if (location.origin !== "https://chatgpt.com" || !["/space", "/space/files", "/library"].includes(location.pathname)) return
   if (document.getElementById("gpt-cleaner")) return
   const host = document.createElement("div")
   host.id = "gpt-cleaner"
@@ -46,7 +48,7 @@
       #review .warning { color: light-dark(#a61b12, #ffa39b); font-weight: 600; }
       button:disabled { opacity: .55; cursor: default; }
     </style>
-    <section aria-label="GPT Cleaner">
+    <section aria-label="Library image preview">
       <header>Library images <button aria-label="Close">×</button></header>
       <label>Delete from
         <select>
