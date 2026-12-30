@@ -55,4 +55,8 @@ The extension uses the signed-in tab's session and the undocumented Library endp
 
 Requests go to ChatGPT. The extension keeps the session and results in memory and uses no external server or API key. The listing may change or become unavailable. A partial preview is not a full count.
 
-Run `node --test tests/library.test.cjs` with Node.js 22+ for offline tests. No build step is required.
+## Tests and Chrome Web Store package
+
+Run `node --test tests/*.test.cjs` with Node.js 22+ for offline tests. No build step is required to load the extension locally.
+
+Run `./scripts/package.sh` with Bash, Node.js, zip and unzip to run the tests and build `dist/gpt-cleaner-<version>.zip` from the files needed at runtime. Increase the manifest version before each new upload. The [listing and reviewer instructions](store/listing.md) and store graphics stay outside the package.

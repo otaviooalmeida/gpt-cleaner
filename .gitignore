@@ -1,3 +1,5 @@
 *.md
 !/README.md
+!/PRIVACY.md
+!/store/listing.md
 /dist/
